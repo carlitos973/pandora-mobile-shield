@@ -13,7 +13,11 @@ class LiveSqueezeTest {
         assertThat(vitals.symbol).isNotNull()
         assertThat(vitals.name).isNotNull()
         assertThat(vitals.liquidityUsd).isNotNull()
-        assertThat(vitals.liquidityUsd!!).isGreaterThan(0.0)
+        assertThat(vitals.liquidityUsd!!).isGreaterThan(1_000.0)
+        assertThat(vitals.liquidityUsd!!).isLessThan(20_000.0)
+        if ((vitals.totalPoolCount ?: 0) >= 10) {
+            assertThat(vitals.bondingCurveUsd ?: 0.0).isGreaterThan(1_000.0)
+        }
         assertThat(vitals.poolCount).isNotNull()
         assertThat(vitals.firstPoolAgeHours).isNotNull()
         assertThat(vitals.priceUsd).isNotNull()

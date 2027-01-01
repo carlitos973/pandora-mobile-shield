@@ -42,4 +42,33 @@ class ReceiptCanonicalTest {
         assertThat(hash).hasLength(64)
         assertThat(ReceiptCanonical.hashReceipt(json)).isEqualTo(hash)
     }
+
+    @Test
+    fun receiptRecordsVitalStatusAndSources() {
+        val vitals = TokenVitals(
+            mint = "AhrmfkzcCP6McHjmoXUZHR6iMSjktVTSWMLVd4KnSd9K",
+            liquidityUsd = 45282.0,
+            checks = listOf(
+                VitalCheck("liquidity", "single", "45282", "GeckoTerminal", "45282", note = "single"),
+            ),
+        )
+        val engine = PandoraEngine({ emptyList() }, { emptyList() })
+        val result = ScanResult(
+            kind = ScanKind.SHARE,
+            subject = vitals.mint,
+            gate = GateVerdict.HOLD,
+            headline = "CAUTION",
+            pandoraVerdict = "WATCH",
+            reason = "seen",
+            nextStep = "pause",
+            flags = emptyList(),
+            vitals = vitals,
+        )
+        val (json, hash) = engine.receiptFor(result)
+        val liq = json.getJSONObject("vitals").getJSONObject("liquidity_usd")
+        assertThat(liq.getDouble("value")).isEqualTo(45282.0)
+        assertThat(liq.getString("status")).isEqualTo("unconfirmed")
+        assertThat(liq.getJSONArray("sources").getString(0)).isEqualTo("GeckoTerminal")
+        assertThat(ReceiptCanonical.hashReceipt(json)).isEqualTo(hash)
+    }
 }

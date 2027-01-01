@@ -19,8 +19,9 @@ class NetworkPathTest {
             val snap = GeckoTerminalClient(server.url("/api/v2").toString().trimEnd('/')).fetch(MINT)
             assertThat(snap.ok).isTrue()
             assertThat(snap.symbol).isEqualTo("Squeeze")
-            assertThat(snap.liquidityUsd).isEqualTo(1500.0)
+            assertThat(snap.liquidityUsd).isEqualTo(750.0)
             assertThat(snap.poolCount).isEqualTo(2)
+            assertThat(snap.totalPoolCount).isEqualTo(2)
             assertThat(snap.holdersCount).isEqualTo(1361)
             assertThat(snap.mintAuthority).isEqualTo("no")
         } finally {
@@ -95,8 +96,8 @@ class NetworkPathTest {
         const val MINT = "AmSLebuF5rPu1GeWswy9TV5baQtQzKVsGGrK5raEbunt"
         const val TOKEN_JSON = """{"data":{"attributes":{"name":"Squeeze Coin","symbol":"Squeeze","price_usd":"0.0000177","fdv_usd":"16149","market_cap_usd":null,"total_reserve_in_usd":"22840","volume_usd":{"h24":"61"},"image_url":"https://example.com/logo.png"}}}"""
         const val INFO_JSON = """{"data":{"attributes":{"name":"Squeeze Coin","symbol":"Squeeze","mint_authority":"no","freeze_authority":"no","holders":{"count":1361,"distribution_percentage":{"top_10":"52.6"}}}}}"""
-        const val POOLS_JSON = """{"data":[{"attributes":{"reserve_in_usd":"1000","pool_created_at":"2025-07-29T00:42:53Z"}},{"attributes":{"reserve_in_usd":"500","pool_created_at":"2025-08-01T00:00:00Z"}}]}"""
-        const val DEX_JSON = """{"pairs":[{"chainId":"solana","priceUsd":"0.00001772","fdv":16172,"marketCap":16172,"pairCreatedAt":1753752801000,"liquidity":{"usd":8736.9},"volume":{"h24":56.36},"baseToken":{"address":"$MINT","name":"Squeeze Coin","symbol":"Squeeze"}}]}"""
+        const val POOLS_JSON = """{"data":[{"attributes":{"name":"Squeeze / SOL","reserve_in_usd":"1000","pool_created_at":"2025-07-29T00:42:53Z"},"relationships":{"dex":{"data":{"id":"meteora-damm-v2"}},"quote_token":{"data":{"id":"solana_So11111111111111111111111111111111111111112"}}}},{"attributes":{"name":"Squeeze / USDC","reserve_in_usd":"500","pool_created_at":"2025-08-01T00:00:00Z"},"relationships":{"dex":{"data":{"id":"meteora-damm-v2"}},"quote_token":{"data":{"id":"solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"}}}}]}"""
+        const val DEX_JSON = """{"pairs":[{"chainId":"solana","dexId":"meteora","priceUsd":"0.00001772","fdv":16172,"marketCap":16172,"pairCreatedAt":1753752801000,"liquidity":{"usd":8736.9},"volume":{"h24":56.36},"baseToken":{"address":"$MINT","name":"Squeeze Coin","symbol":"Squeeze"},"quoteToken":{"address":"So11111111111111111111111111111111111111112","symbol":"SOL"}}]}"""
         const val MINT_JSON = """{"jsonrpc":"2.0","result":{"value":{"data":{"parsed":{"info":{"mintAuthority":null,"freezeAuthority":null,"supply":"100","decimals":6}}}}}}"""
     }
 }

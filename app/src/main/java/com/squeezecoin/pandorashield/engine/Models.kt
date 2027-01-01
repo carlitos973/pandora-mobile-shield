@@ -34,9 +34,12 @@ data class TokenVitals(
     val fdvUsd: Double? = null,
     val marketCapUsd: Double? = null,
     val liquidityUsd: Double? = null,
+    val mainPoolLiquidityUsd: Double? = null,
+    val bondingCurveUsd: Double? = null,
     val volumeH24Usd: Double? = null,
     val firstPoolAgeHours: Double? = null,
     val poolCount: Int? = null,
+    val totalPoolCount: Int? = null,
     val holdersCount: Int? = null,
     val top10Pct: Double? = null,
     val mintAuthority: String? = null,
@@ -46,7 +49,18 @@ data class TokenVitals(
     val source: String = "none",
     val gaps: List<String> = emptyList(),
     val sources: List<SourceStatus> = emptyList(),
+    val checks: List<VitalCheck> = emptyList(),
+    val excludedPools: List<ExcludedPool> = emptyList(),
+    val supply: String? = null,
     val fromCache: Boolean = false,
+)
+
+data class ExcludedPool(
+    val name: String,
+    val reason: String,
+    val feedUsd: Double?,
+    val onChainUsd: Double?,
+    val informational: Boolean,
 )
 
 data class EngineTrace(

@@ -39,7 +39,7 @@ object HttpJson {
             if (last.ok) return last
             val retryable = last.status == null || last.status == 429 || (last.status ?: 0) >= 500
             if (!retryable || attempt == retries - 1) return last
-            val wait = 400L * (attempt + 1)
+            val wait = if (last.status == 429) 1_500L * (attempt + 1) else 400L * (attempt + 1)
             ShieldLog.w("Retry ${attempt + 1}/$retries for $url after ${last.error}")
             try {
                 Thread.sleep(wait)

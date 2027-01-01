@@ -89,7 +89,7 @@ class PandoraEngine(
             TokenVitals(mint, source = vitalsClient.name, gaps = listOf("Vitals fetch failed (${e.javaClass.simpleName})."))
         }
         gaps += vitals.gaps
-        flags += TokenRules.flags(vitals)
+        flags += TokenRules.flags(confirmedOnly(vitals))
         val engine = try {
             engineClient.trace(vitals.symbol ?: mint.take(8))
         } catch (e: Exception) {
@@ -97,12 +97,20 @@ class PandoraEngine(
         }
         flags += TokenRules.engineFlags(engine)
         if (!engine.available) gaps += "Pandora engine scam-program trace not included: ${engine.reason ?: "not run"}."
-        val coreMissing = listOf(vitals.firstPoolAgeHours, vitals.liquidityUsd).count { it == null }
+        val judged = confirmedOnly(vitals)
+        val coreMissing = listOf(judged.firstPoolAgeHours, judged.liquidityUsd).count { it == null }
         val (pandora, gate) = if (flags.any { it.level == "red" }) {
             "HIGH RISK" to GateVerdict.BLOCK
         } else {
             VerdictMapper.tokenLevel(flags, if (vitals.source == "local" || vitals.source == "none") 0 else coreMissing)
         }
+        fun unconfirmed(field: String) = vitals.checks.any { it.field == field && it.status != "confirmed" }
+        if (unconfirmed("liquidity") || vitals.liquidityUsd == null && vitals.checks.isNotEmpty()) {
+            flags += Flag("info", "liquidity_unconfirmed", "Liquidity check could not be confirmed.", "accuracy")
+        }
+        if (unconfirmed("age hours")) flags += Flag("info", "age_unconfirmed", "Token age check could not be confirmed.", "accuracy")
+        if (unconfirmed("mint authority")) flags += Flag("info", "mint_unconfirmed", "Mint authority check could not be confirmed.", "accuracy")
+        if (unconfirmed("freeze authority")) flags += Flag("info", "freeze_unconfirmed", "Freeze authority check could not be confirmed.", "accuracy")
         val incomplete = pandora == "INSUFFICIENT EVIDENCE"
         val reason = when {
             incomplete -> (gaps.ifEmpty { listOf("Age and liquidity were not returned by any free source.") }).joinToString(" ")
@@ -195,18 +203,54 @@ class PandoraEngine(
                     .put("mint", v.mint)
                     .put("symbol", v.symbol)
                     .put("name", v.name)
-                    .put("liquidity_usd", v.liquidityUsd)
-                    .put("first_pool_age_hours", v.firstPoolAgeHours)
-                    .put("holders_count", v.holdersCount)
-                    .put("mint_authority", v.mintAuthority)
-                    .put("freeze_authority", v.freezeAuthority)
-                    .put("developer_holding_pct", v.developerHoldingPct)
+                    .put("liquidity_usd", vitalRecord(v, "liquidity", v.liquidityUsd))
+                    .put("first_pool_age_hours", vitalRecord(v, "age hours", v.firstPoolAgeHours))
+                    .put("holders_count", vitalRecord(v, "holders", v.holdersCount))
+                    .put("mint_authority", vitalRecord(v, "mint authority", v.mintAuthority))
+                    .put("freeze_authority", vitalRecord(v, "freeze authority", v.freezeAuthority))
+                    .put("price_usd", vitalRecord(v, "price", v.priceUsd))
+                    .put("developer_holding_pct", vitalRecord(v, "developer holding", v.developerHoldingPct))
                     .put("source", v.source),
             )
         }
         if (result.gaps.isNotEmpty()) obj.put("gaps", JSONArray(result.gaps))
         val hash = ReceiptCanonical.hashReceipt(obj)
         return obj to hash
+    }
+
+    private fun confirmedOnly(v: TokenVitals): TokenVitals {
+        if (v.checks.isEmpty()) return v
+        fun ok(field: String) = v.checks.any { it.field == field && it.status == "confirmed" }
+        return v.copy(
+            liquidityUsd = v.liquidityUsd.takeIf { ok("liquidity") },
+            firstPoolAgeHours = v.firstPoolAgeHours.takeIf { ok("age hours") },
+            holdersCount = v.holdersCount.takeIf { ok("holders") },
+            mintAuthority = v.mintAuthority.takeIf { ok("mint authority") },
+            freezeAuthority = v.freezeAuthority.takeIf { ok("freeze authority") },
+            priceUsd = v.priceUsd.takeIf { ok("price") },
+            developerHoldingPct = v.developerHoldingPct.takeIf { ok("developer holding") },
+        )
+    }
+
+    private fun vitalRecord(v: TokenVitals, field: String, value: Any?): JSONObject {
+        val check = v.checks.firstOrNull { it.field == field }
+        val sources = JSONArray()
+        if (check != null) {
+            sources.put(check.sourceA)
+            check.sourceB?.let { sources.put(it) }
+        } else if (value != null) {
+            sources.put(v.source)
+        }
+        val status = when {
+            value == null -> "unconfirmed"
+            check == null -> "unconfirmed"
+            check.status == "confirmed" -> "confirmed"
+            else -> "unconfirmed"
+        }
+        return JSONObject()
+            .put("value", value ?: JSONObject.NULL)
+            .put("status", status)
+            .put("sources", sources)
     }
 
     private fun worst(results: List<ScanResult>): ScanResult {

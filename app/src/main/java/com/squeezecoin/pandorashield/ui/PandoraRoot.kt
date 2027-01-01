@@ -9,8 +9,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -134,7 +138,7 @@ private fun DashboardScreen(vm: ShieldViewModel, vpnRunning: Boolean, onToggleVp
     val counts by vm.counts.collectAsState()
     val settings by vm.settings.collectAsState()
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
@@ -207,7 +211,7 @@ private fun ScanScreen(vm: ShieldViewModel, initial: String?) {
     val busy by vm.busy.collectAsState()
     val err by vm.lastError.collectAsState()
     val counts by vm.counts.collectAsState()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding())) {
         Text("Paste a link, CA, transaction, or wallet address", color = Lemon, fontWeight = FontWeight.Bold)
         Text("DNS ${counts.domainsBlocked} · links ${counts.linksScanned} · calls ${counts.callsScreened} · CAs ${counts.casChecked}", color = Mute, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
@@ -283,11 +287,22 @@ fun VerdictCard(result: ScanResult) {
 @Composable
 private fun TokenLogo(url: String?, fallback: String) {
     if (!url.isNullOrBlank()) {
-        coil.compose.AsyncImage(
-            model = url,
-            contentDescription = fallback,
-            modifier = Modifier.size(48.dp),
-        )
+        var failed by remember(url) { mutableStateOf(false) }
+        if (!failed) {
+            coil.compose.AsyncImage(
+                model = url,
+                contentDescription = fallback,
+                modifier = Modifier.size(48.dp),
+                onError = { failed = true },
+            )
+        } else {
+            Box(
+                Modifier.size(48.dp).background(Lemon, RoundedCornerShape(24.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(fallback.take(2).uppercase(), color = Color(0xFF1A1600), fontWeight = FontWeight.Bold)
+            }
+        }
     } else {
         Box(
             Modifier.size(48.dp).background(Lemon, RoundedCornerShape(24.dp)),
@@ -301,17 +316,26 @@ private fun TokenLogo(url: String?, fallback: String) {
 @Composable
 private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
     val cells = listOf(
-        vital("Liquidity", v.liquidityUsd?.let { "$" + "%,.0f".format(it) }, v.liquidityUsd?.let { if (it < 5_000) "red" else "ok" }),
-        vital("Age", v.firstPoolAgeHours?.let { com.squeezecoin.pandorashield.engine.TokenRules.ago(it) }, v.firstPoolAgeHours?.let { if (it < 2) "red" else if (it < 24) "amber" else "ok" }),
-        vital("Price", v.priceUsd?.let { "$it" }, if (v.priceUsd != null) "ok" else null),
-        vital("FDV", v.fdvUsd?.let { "$" + "%,.0f".format(it) }, if (v.fdvUsd != null) "ok" else null),
-        vital("Market cap", v.marketCapUsd?.let { "$" + "%,.0f".format(it) }, if (v.marketCapUsd != null) "ok" else null),
-        vital("24h volume", v.volumeH24Usd?.let { "$" + "%,.0f".format(it) }, if (v.volumeH24Usd != null) "ok" else null),
-        vital("Pools", v.poolCount?.toString(), if (v.poolCount != null) "ok" else null),
-        vital("Holders", v.holdersCount?.toString(), v.holdersCount?.let { if (it < 100) "amber" else "ok" }),
-        vital("Top 10", v.top10Pct?.let { "%.1f%%".format(it) }, if (v.top10Pct != null) "ok" else null),
-        vital("Mint auth", v.mintAuthority?.let { if (it == "yes") "active" else "renounced" }, v.mintAuthority?.let { if (it == "yes") "red" else "ok" }),
-        vital("Freeze auth", v.freezeAuthority?.let { if (it == "yes") "active" else "renounced" }, v.freezeAuthority?.let { if (it == "yes") "amber" else "ok" }),
+        checkedVital(v, "Liquidity", "liquidity", v.liquidityUsd?.let { "$" + "%,.0f".format(it) }, v.liquidityUsd?.let { if (it < 5_000) "red" else "ok" }),
+        checkedVital(v, "Main pool", null, v.mainPoolLiquidityUsd?.let { "$" + "%,.0f".format(it) }, if (v.mainPoolLiquidityUsd != null) "ok" else null),
+        checkedVital(v, "Age", "age hours", v.firstPoolAgeHours?.let { com.squeezecoin.pandorashield.engine.TokenRules.ago(it) }, v.firstPoolAgeHours?.let { if (it < 2) "red" else if (it < 24) "amber" else "ok" }),
+        checkedVital(v, "Price", "price", v.priceUsd?.let { com.squeezecoin.pandorashield.engine.LiquidityMath.formatPrice(it) }, if (v.priceUsd != null) "ok" else null),
+        checkedVital(v, "FDV", null, v.fdvUsd?.let { "$" + "%,.0f".format(it) }, if (v.fdvUsd != null) "ok" else null),
+        checkedVital(v, "Market cap", null, v.marketCapUsd?.let { "$" + "%,.0f".format(it) }, if (v.marketCapUsd != null) "ok" else null),
+        checkedVital(v, "24h volume", null, v.volumeH24Usd?.let { "$" + "%,.0f".format(it) }, if (v.volumeH24Usd != null) "ok" else null),
+        vital(
+            "Pools",
+            when {
+                v.poolCount != null && v.totalPoolCount != null -> "${v.poolCount} active of ${v.totalPoolCount}"
+                v.poolCount != null -> "${v.poolCount} active"
+                else -> null
+            },
+            if (v.poolCount != null) "ok" else null,
+        ),
+        checkedVital(v, "Holders", "holders", v.holdersCount?.toString(), v.holdersCount?.let { if (it < 100) "amber" else "ok" }),
+        checkedVital(v, "Top 10", null, v.top10Pct?.let { "%.1f%%".format(it) }, if (v.top10Pct != null) "ok" else null),
+        checkedVital(v, "Mint auth", "mint authority", v.mintAuthority?.let { if (it == "yes") "active" else "renounced" }, v.mintAuthority?.let { if (it == "yes") "red" else "ok" }),
+        checkedVital(v, "Freeze auth", "freeze authority", v.freezeAuthority?.let { if (it == "yes") "active" else "renounced" }, v.freezeAuthority?.let { if (it == "yes") "amber" else "ok" }),
     )
     cells.chunked(2).forEach { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -322,9 +346,15 @@ private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
                     "ok" -> PassGreen
                     else -> Mute
                 }
-                Card(Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = Ink), shape = RoundedCornerShape(10.dp)) {
+                val caution = cell.level == "caution"
+                Card(
+                    Modifier.weight(1f),
+                    colors = CardDefaults.cardColors(containerColor = if (caution) Color(0xFF3A2A10) else Ink),
+                    shape = RoundedCornerShape(10.dp),
+                    border = if (caution) androidx.compose.foundation.BorderStroke(1.dp, HoldAmber) else null,
+                ) {
                     Column(Modifier.padding(10.dp)) {
-                        Text(cell.value, color = c, fontWeight = FontWeight.Bold)
+                        Text(cell.value, color = if (caution) HoldAmber else c, fontWeight = FontWeight.Bold)
                         Text(cell.label, color = Mute, fontSize = 11.sp)
                     }
                 }
@@ -334,9 +364,28 @@ private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
     }
 }
 
-private data class VitalCell(val label: String, val value: String, val level: String?)
+private data class VitalCell(val label: String, val value: String, val level: String?, val reason: String? = null)
 private fun vital(label: String, value: String?, level: String?) =
     VitalCell(label, value ?: "unavailable", level)
+
+private fun checkedVital(
+    v: com.squeezecoin.pandorashield.engine.TokenVitals,
+    label: String,
+    field: String?,
+    value: String?,
+    riskLevel: String?,
+): VitalCell {
+    if (value == null) return VitalCell(label, "Unconfirmed", "caution")
+    val check = field?.let { f -> v.checks.firstOrNull { it.field == f } }
+    val confirmed = check?.status == "confirmed"
+    if (confirmed) return VitalCell(label, value, riskLevel)
+    val source = when {
+        check == null -> v.source
+        check.sourceB.isNullOrBlank() || check.valueB == "unavailable" -> "${check.sourceA} only"
+        else -> "${check.sourceA} and ${check.sourceB}"
+    }
+    return VitalCell(label, "$value Unconfirmed, $source", "caution")
+}
 
 @Composable
 private fun ReceiptActions(result: ScanResult, context: android.content.Context) {
@@ -390,7 +439,10 @@ private fun ReceiptsScreen(vm: ShieldViewModel) {
             Text("Receipt history", color = Lemon, fontWeight = FontWeight.Bold)
             TextButton(onClick = { vm.export() }) { Text("Export JSON", color = Lemon) }
         }
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             if (rows.isEmpty()) Text("No receipts yet.", color = Mute)
             rows.forEach { ReceiptRow(it) }
         }
@@ -423,7 +475,7 @@ private fun ListsScreen(vm: ShieldViewModel) {
     val aNum by vm.allowedNumbers.collectAsState()
     var domain by remember { mutableStateOf("") }
     var number by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Allow / block lists", color = Lemon, fontWeight = FontWeight.Bold)
         OutlinedTextField(domain, { domain = it }, label = { Text("Domain") }, modifier = Modifier.fillMaxWidth())
         Row {
@@ -459,7 +511,7 @@ private fun SettingsScreen(
     onVpn: () -> Unit,
 ) {
     val s by vm.settings.collectAsState()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Settings", color = Lemon, fontWeight = FontWeight.Bold, fontSize = 20.sp)
         Toggle("DNS shield layer", s.dnsShield, vm::setDns)
         Toggle("Link scanner", s.linkScanner, vm::setLinks)
@@ -485,6 +537,13 @@ private fun SettingsScreen(
         )
     }
 }
+
+private fun screenScrollPadding() = PaddingValues(
+    start = 16.dp,
+    top = 16.dp,
+    end = 16.dp,
+    bottom = 96.dp,
+)
 
 @Composable
 private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
@@ -513,7 +572,11 @@ private fun OnboardingScreen(
     )
     val (body, cta) = pages[step]
     Column(
-        Modifier.fillMaxSize().background(Ink).padding(24.dp),
+        Modifier
+            .fillMaxSize()
+            .background(Ink)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(24.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Column {

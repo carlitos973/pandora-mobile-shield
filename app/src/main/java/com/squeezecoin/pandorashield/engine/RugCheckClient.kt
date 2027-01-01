@@ -7,6 +7,7 @@ data class RugCheckSnapshot(
     val holderCount: Int? = null,
     val mintAuthority: String? = null,
     val freezeAuthority: String? = null,
+    val supply: String? = null,
 )
 
 /**
@@ -45,6 +46,7 @@ class RugCheckClient(
             holderCount = res.json.optInt("totalHolders").takeIf { res.json.has("totalHolders") },
             mintAuthority = auth("mintAuthority"),
             freezeAuthority = auth("freezeAuthority"),
+            supply = token?.optString("supply")?.takeIf { it.isNotBlank() && it != "null" },
         )
     }
 }

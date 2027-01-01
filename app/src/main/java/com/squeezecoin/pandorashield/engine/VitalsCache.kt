@@ -65,6 +65,9 @@ class VitalsCache(private val file: File?) {
             .put("fdvUsd", v.fdvUsd)
             .put("marketCapUsd", v.marketCapUsd)
             .put("liquidityUsd", v.liquidityUsd)
+            .put("mainPoolLiquidityUsd", v.mainPoolLiquidityUsd)
+            .put("bondingCurveUsd", v.bondingCurveUsd)
+            .put("totalPoolCount", v.totalPoolCount)
             .put("volumeH24Usd", v.volumeH24Usd)
             .put("firstPoolAgeHours", v.firstPoolAgeHours)
             .put("poolCount", v.poolCount)
@@ -93,6 +96,9 @@ class VitalsCache(private val file: File?) {
                 fdvUsd = d("fdvUsd"),
                 marketCapUsd = d("marketCapUsd"),
                 liquidityUsd = d("liquidityUsd"),
+                mainPoolLiquidityUsd = d("mainPoolLiquidityUsd"),
+                bondingCurveUsd = d("bondingCurveUsd"),
+                totalPoolCount = i("totalPoolCount"),
                 volumeH24Usd = d("volumeH24Usd"),
                 firstPoolAgeHours = d("firstPoolAgeHours"),
                 poolCount = i("poolCount"),

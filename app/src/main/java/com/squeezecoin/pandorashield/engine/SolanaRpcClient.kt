@@ -12,6 +12,8 @@ data class MintAccount(
     val decimals: Int? = null,
 )
 
+data class VaultBalance(val mint: String, val uiAmount: Double)
+
 data class HolderSnapshot(
     val ok: Boolean,
     val error: String? = null,
@@ -24,6 +26,7 @@ class SolanaRpcClient(
     private val endpoints: List<String> = listOf(
         "https://api.mainnet-beta.solana.com",
         "https://api.mainnet.solana.com",
+        "https://solana-rpc.publicnode.com",
     ),
 ) {
     suspend fun mintAccount(mint: String): MintAccount {
@@ -69,6 +72,63 @@ class SolanaRpcClient(
             if (i == 0) top1 = pct
         }
         return HolderSnapshot(true, top10Pct = top10, topWalletPct = top1, accounts = arr.length())
+    }
+
+    suspend fun accountBytes(address: String): ByteArray? = accountData(address)?.second
+
+    suspend fun accountData(address: String): Pair<String, ByteArray>? {
+        val body = rpc("getAccountInfo", JSONArray().put(address).put(JSONObject().put("encoding", "base64")))
+        val value = body.json?.optJSONObject("result")?.optJSONObject("value") ?: return null
+        val owner = value.optString("owner")
+        val data = value.optJSONArray("data") ?: return null
+        val b64 = data.optString(0)
+        if (b64.isBlank()) return null
+        return try {
+            owner to java.util.Base64.getDecoder().decode(b64)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun tokenAccountsByOwner(owner: String): List<VaultBalance> {
+        val out = mutableListOf<VaultBalance>()
+        for (program in listOf(
+            "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+        )) {
+            val body = rpc(
+                "getTokenAccountsByOwner",
+                JSONArray().put(owner).put(JSONObject().put("programId", program)).put(JSONObject().put("encoding", "jsonParsed")),
+            )
+            val arr = body.json?.optJSONObject("result")?.optJSONArray("value") ?: continue
+            for (i in 0 until arr.length()) {
+                val info = arr.optJSONObject(i)?.optJSONObject("account")?.optJSONObject("data")
+                    ?.optJSONObject("parsed")?.optJSONObject("info") ?: continue
+                val mint = info.optString("mint")
+                val amt = info.optJSONObject("tokenAmount")?.optString("uiAmountString")?.toDoubleOrNull() ?: continue
+                out += VaultBalance(mint, amt)
+            }
+        }
+        return out
+    }
+
+    suspend fun tokenBalances(addresses: List<String>): List<VaultBalance> {
+        if (addresses.isEmpty()) return emptyList()
+        val out = mutableListOf<VaultBalance>()
+        addresses.chunked(100).forEach { chunk ->
+            val arr = JSONArray()
+            chunk.forEach { arr.put(it) }
+            val body = rpc("getMultipleAccounts", JSONArray().put(arr).put(JSONObject().put("encoding", "jsonParsed")))
+            val vals = body.json?.optJSONObject("result")?.optJSONArray("value") ?: return@forEach
+            for (i in 0 until vals.length()) {
+                val info = vals.optJSONObject(i)?.optJSONObject("data")?.optJSONObject("parsed")?.optJSONObject("info") ?: continue
+                if (vals.optJSONObject(i)?.optJSONObject("data")?.optJSONObject("parsed")?.optString("type") != "account") continue
+                val mint = info.optString("mint")
+                val amt = info.optJSONObject("tokenAmount")?.optString("uiAmountString")?.toDoubleOrNull() ?: continue
+                out += VaultBalance(mint, amt)
+            }
+        }
+        return out
     }
 
     suspend fun simulate(base64Tx: String): HttpResult {
