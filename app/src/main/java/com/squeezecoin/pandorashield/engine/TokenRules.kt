@@ -29,11 +29,22 @@ object TokenRules {
         if (dev != null && dev > DEV_AMBER_PCT) {
             out += Flag("amber", "dev_holding", "The developer wallet holds ${"%.1f".format(dev)}% of the supply.", "coingecko")
         }
+        val issuer = LiquidityMath.issuerName(v.mint)
         if (v.mintAuthority.equals("yes", true)) {
-            out += Flag("red", "mint_authority", "The mint authority is still active: new tokens can be created at any time.", "coingecko")
+            val text = if (issuer != null) {
+                "Mint authority is active. $issuer can mint more tokens by design."
+            } else {
+                "The mint authority is still active: new tokens can be created at any time."
+            }
+            out += Flag(if (issuer != null) "info" else "red", "mint_authority", text, "coingecko")
         }
         if (v.freezeAuthority.equals("yes", true)) {
-            out += Flag("amber", "freeze_authority", "A freeze authority is active: token accounts can be frozen.", "coingecko")
+            val text = if (issuer != null) {
+                "Freeze authority is active. $issuer can freeze token accounts by design."
+            } else {
+                "A freeze authority is active: token accounts can be frozen."
+            }
+            out += Flag(if (issuer != null) "info" else "amber", "freeze_authority", text, "coingecko")
         }
         if (v.isHoneypot.equals("yes", true)) {
             out += Flag("red", "honeypot", "This token is flagged as a honeypot (buyers may not be able to sell).", "coingecko")

@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import com.squeezecoin.pandorashield.data.ShieldRepository
+import com.squeezecoin.pandorashield.engine.ShieldLog
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -13,14 +15,23 @@ import kotlinx.coroutines.launch
 class PandoraApp : Application() {
     lateinit var repo: ShieldRepository
         private set
-    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val dbErrors = CoroutineExceptionHandler { _, error ->
+        ShieldLog.e("Background shield work failed", error)
+    }
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + dbErrors)
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         repo = ShieldRepository(this)
         createChannels()
-        appScope.launch { repo.seedBlocklistIfNeeded() }
+        appScope.launch {
+            try {
+                repo.seedBlocklistIfNeeded()
+            } catch (error: Exception) {
+                ShieldLog.e("Blocklist seed failed", error)
+            }
+        }
     }
 
     private fun createChannels() {

@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
                     onRequestVpn = { prepareVpn() },
                     onRequestCallRole = { requestCallRole() },
                     onRequestContacts = { requestContacts() },
+                    onRequestOverlay = { requestOverlay() },
                     onToggleVpn = { on -> if (on) prepareVpn() else stopVpn() },
                     vpnRunning = vpnRunning,
                     initialScan = pendingScan,
@@ -96,6 +97,17 @@ class MainActivity : ComponentActivity() {
 
     private fun openNotificationAccess() {
         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+
+    private fun requestOverlay() {
+        if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:$packageName"),
+                ),
+            )
+        }
     }
 
     private fun prepareVpn() {

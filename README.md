@@ -16,7 +16,7 @@ Four shield layers, all on-device by default:
 
 3. **Scam call screen** — `CallScreeningService` via `RoleManager.ROLE_CALL_SCREENING`. The stock dialer stays in place. Rules: your block/allow lists, known scam prefixes and Wangiri patterns, optional non-contacts filter, and STIR/SHAKEN verification on API 30+ (skipped below API 30). After a flagged call Pandora warns that no real company asks you to type a login code or SSN into a call they made.
 
-4. **Wallet / CA pre-sign check** — share target, `ACTION_VIEW` / `ACTION_SEND`, quick-settings tile, clipboard check while the app is in the foreground, and a paste box. A CA or dApp link shared from Solflare, Phantom, X, or Telegram gets a verdict card (token vitals, drainer indicators) and a receipt.
+4. **Wallet / CA pre-sign check** — one share target (`ShareCheckActivity`), quick-settings tile, clipboard check, and a paste box. A CA is checked against GeckoTerminal, DexScreener, and public Solana RPC (`getAccountInfo`, `getTokenSupply`, `getTokenLargestAccounts`). A base64 or base58 serialized transaction is decoded and passed to `simulateTransaction`. The verdict card shows name, logo, vitals, PASS/HOLD/BLOCK, and a high-contrast receipt with Copy, Verify, and Share. The DNS VPN excludes this app's own traffic so vitals still load while the shield is on.
 
 Receipts are stored in Room and exportable as JSON. Canonical hashing matches `canonical.js`: keys sorted recursively in UTF-16 code-unit order, array order preserved, no extra whitespace, no Unicode normalization.
 

@@ -68,6 +68,24 @@ interface ReceiptDao {
     @Query("SELECT * FROM receipts WHERE receiptId = :id")
     suspend fun byId(id: String): ReceiptEntity?
 
+    @Query("SELECT * FROM receipts WHERE dedupeKey = :key LIMIT 1")
+    suspend fun byDedupe(key: String): ReceiptEntity?
+
+    @Query("SELECT * FROM receipts WHERE flagged = 1 ORDER BY createdAt DESC")
+    fun observeFlagged(): Flow<List<ReceiptEntity>>
+
+    @Query("UPDATE receipts SET hash = :hash, json = :json, gate = :gate, pandoraVerdict = :verdict, reason = :reason, headline = :headline, flagged = :flagged WHERE receiptId = :id")
+    suspend fun updateReceipt(
+        id: String,
+        hash: String,
+        json: String,
+        gate: String,
+        verdict: String,
+        reason: String,
+        headline: String,
+        flagged: Boolean,
+    )
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(row: ReceiptEntity)
 
@@ -85,4 +103,13 @@ interface CounterDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(row: CounterEntity)
+}
+
+@Dao
+interface GenesisDao {
+    @Query("SELECT * FROM genesis_cache WHERE mint = :mint")
+    suspend fun byMint(mint: String): GenesisEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(row: GenesisEntity)
 }

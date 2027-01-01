@@ -2,8 +2,11 @@ package com.squeezecoin.pandorashield.data
 
 import android.content.Context
 import com.squeezecoin.pandorashield.engine.CoinGeckoProClient
-import com.squeezecoin.pandorashield.engine.GeckoTerminalClient
+import com.squeezecoin.pandorashield.engine.CompositeVitalsClient
 import com.squeezecoin.pandorashield.engine.LocalOnlyVitalsClient
+import com.squeezecoin.pandorashield.engine.TxSimulator
+import com.squeezecoin.pandorashield.engine.VitalsCache
+import java.io.File
 import com.squeezecoin.pandorashield.engine.NullEngineClient
 import com.squeezecoin.pandorashield.engine.PandoraEngine
 import com.squeezecoin.pandorashield.engine.PandoraEngineClient
@@ -63,6 +66,7 @@ class ShieldRepository(private val context: Context) {
             allowlist = { allow },
             vitalsClient = vitalsClient(s),
             engineClient = engineClient(s),
+            txSimulator = TxSimulator(),
         )
     }
 
@@ -77,25 +81,109 @@ class ShieldRepository(private val context: Context) {
         )
     }
 
-    suspend fun scanAndStore(text: String, kind: ScanKind, localOnly: Boolean = false): Pair<ScanResult, ReceiptEntity> {
-        val eng = if (localOnly) localEngine() else engine()
-        val result = eng.scanText(text, kind)
-        val stored = store(result, eng)
+    suspend fun scanMintProgressive(
+        mint: String,
+        kind: ScanKind,
+        onUpdate: suspend (ScanResult) -> Unit,
+    ): Pair<ScanResult, ReceiptEntity> = withContext(Dispatchers.IO) {
+        val eng = engine()
+        var stored: ReceiptEntity? = null
+        val finalResult = eng.scanMintProgressive(mint, kind) { partial ->
+            if (partial.checksComplete) {
+                stored = store(partial, eng, sourceKindFor(kind))
+                onUpdate(partial.copy(receiptId = stored!!.receiptId, receiptHash = stored!!.hash, receiptJson = stored!!.json))
+            } else {
+                onUpdate(partial)
+            }
+        }
+        val row = stored ?: store(finalResult, eng, sourceKindFor(kind))
         bump(kind)
-        return result to stored
+        val complete = finalResult.checksComplete && stored != null
+        finalResult.copy(
+            receiptId = if (complete) row.receiptId else null,
+            receiptHash = if (complete) row.hash else null,
+            receiptJson = if (complete) row.json else null,
+            checksComplete = complete,
+        ) to row
+    }
+
+    suspend fun scanAndStore(
+        text: String,
+        kind: ScanKind,
+        localOnly: Boolean = false,
+        sourceKind: String = sourceKindFor(kind),
+        dedupeKey: String? = null,
+    ): Pair<ScanResult, ReceiptEntity> =
+        withContext(Dispatchers.IO) {
+            val eng = if (localOnly) localEngine() else engine()
+            val scanned = eng.scanText(text, kind)
+            val stored = store(scanned, eng, sourceKind, dedupeKey)
+            bump(kind)
+            scanned.copy(receiptId = stored.receiptId, receiptHash = stored.hash, receiptJson = stored.json) to stored
+        }
+
+    suspend fun receiptsSeen(dedupeKey: String): Boolean = db.receipts().byDedupe(dedupeKey) != null
+
+    suspend fun storeNotificationLog(
+        packageName: String,
+        postTime: Long,
+        category: String?,
+        textHash: String,
+        dedupeKey: String,
+        title: String?,
+        text: String,
+    ) {
+        val eng = localEngine()
+        val result = com.squeezecoin.pandorashield.engine.ScanResult(
+            kind = ScanKind.LINK,
+            subject = packageName,
+            gate = com.squeezecoin.pandorashield.engine.GateVerdict.PASS,
+            headline = "Notification logged",
+            pandoraVerdict = "CLEAN",
+            reason = "Logged notification from $packageName. No link or contract address was present.",
+            nextStep = "No action.",
+            flags = emptyList(),
+        )
+        val (json, hash) = eng.receiptFor(result)
+        json.put("package_name", packageName)
+        json.put("post_time", postTime)
+        json.put("category", category ?: "")
+        json.put("text_hash", textHash)
+        json.put("title_present", !title.isNullOrBlank())
+        json.put("text_present", text.isNotBlank())
+        val canonHash = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceipt(json)
+        db.receipts().insert(
+            ReceiptEntity(
+                receiptId = json.getString("receipt_id"),
+                hash = canonHash,
+                kind = "LINK",
+                gate = "PASS",
+                pandoraVerdict = "CLEAN",
+                subject = packageName,
+                reason = result.reason,
+                headline = result.headline,
+                json = json.toString(),
+                sourceKind = "NOTIFY_ALL",
+                flagged = false,
+                dedupeKey = dedupeKey,
+                capabilityBadge = "WARN_ONLY",
+                packageName = packageName,
+            ),
+        )
+        increment("links_scanned")
     }
 
     suspend fun scanDomainAndStore(host: String, kind: ScanKind): Pair<ScanResult, ReceiptEntity> {
         val eng = localEngine()
         val result = eng.scanDomain(host, kind)
-        val stored = store(result, eng)
+        val stored = store(result, eng, "DNS")
         if (kind == ScanKind.DNS && result.gate.name == "BLOCK") increment("domains_blocked")
         return result to stored
     }
 
-    suspend fun storeCall(result: ScanResult): ReceiptEntity {
+    suspend fun storeCall(result: ScanResult, sourceKind: String = "PSTN_CALL", dedupeKey: String? = null): ReceiptEntity {
         val eng = localEngine()
-        val stored = store(result, eng)
+        val stored = store(result, eng, sourceKind, dedupeKey)
         increment("calls_screened")
         return stored
     }
@@ -139,11 +227,19 @@ class ShieldRepository(private val context: Context) {
             .toString(2)
     }
 
-    private suspend fun store(result: ScanResult, eng: PandoraEngine): ReceiptEntity {
+    private suspend fun store(
+        result: ScanResult,
+        eng: PandoraEngine,
+        sourceKind: String = sourceKindFor(result.kind),
+        dedupeKey: String? = null,
+    ): ReceiptEntity {
         val (json, hash) = eng.receiptFor(result)
+        json.put("source_kind", sourceKind)
+        json.put("flagged", result.gate.name != "PASS")
+        val canonHash = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceipt(json)
         val row = ReceiptEntity(
             receiptId = json.getString("receipt_id"),
-            hash = hash,
+            hash = canonHash,
             kind = result.kind.name,
             gate = result.gate.name,
             pandoraVerdict = result.pandoraVerdict,
@@ -151,15 +247,27 @@ class ShieldRepository(private val context: Context) {
             reason = result.reason,
             headline = result.headline,
             json = json.toString(),
+            sourceKind = sourceKind,
+            flagged = result.gate.name != "PASS",
+            dedupeKey = dedupeKey,
+            capabilityBadge = if (sourceKind == "PSTN_CALL" || sourceKind == "DNS") "CAN_BLOCK" else "WARN_ONLY",
+            packageName = null,
         )
         db.receipts().insert(row)
         return row
     }
 
+    private fun sourceKindFor(kind: ScanKind): String = when (kind) {
+        ScanKind.DNS -> "DNS"
+        ScanKind.CALL -> "PSTN_CALL"
+        ScanKind.LINK -> "NOTIFY_ALL"
+        else -> kind.name
+    }
+
     private suspend fun bump(kind: ScanKind) {
         when (kind) {
             ScanKind.LINK -> increment("links_scanned")
-            ScanKind.CA, ScanKind.SHARE, ScanKind.CLIPBOARD, ScanKind.MANUAL -> increment("cas_checked")
+            ScanKind.CA, ScanKind.SHARE, ScanKind.CLIPBOARD, ScanKind.MANUAL, ScanKind.TX -> increment("cas_checked")
             ScanKind.DNS -> increment("domains_blocked")
             ScanKind.CALL -> increment("calls_screened")
         }
@@ -172,7 +280,10 @@ class ShieldRepository(private val context: Context) {
 
     private fun vitalsClient(s: ShieldSettings): TokenVitalsClient = when {
         s.paidCoinGecko && s.coinGeckoKey.isNotBlank() -> CoinGeckoProClient(s.coinGeckoKey)
-        s.freeVitals -> GeckoTerminalClient()
+        s.freeVitals -> CompositeVitalsClient(
+            cache = VitalsCache(File(context.filesDir, "vitals-cache.json")),
+            genesisStore = RoomGenesisStore(db),
+        )
         else -> LocalOnlyVitalsClient()
     }
 

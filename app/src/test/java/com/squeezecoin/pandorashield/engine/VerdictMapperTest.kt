@@ -12,8 +12,9 @@ class VerdictMapperTest {
         assertThat(VerdictMapper.gateFromPandora("NO RED FLAGS FOUND")).isEqualTo(GateVerdict.PASS)
         assertThat(VerdictMapper.gateFromPandora("WATCH")).isEqualTo(GateVerdict.HOLD)
         assertThat(VerdictMapper.gateFromPandora("CAUTION")).isEqualTo(GateVerdict.HOLD)
-        assertThat(VerdictMapper.gateFromPandora("INSUFFICIENT EVIDENCE")).isEqualTo(GateVerdict.HOLD)
-        assertThat(VerdictMapper.gateFromPandora("NOT ENOUGH DATA")).isEqualTo(GateVerdict.HOLD)
+        assertThat(VerdictMapper.gateFromPandora("INSUFFICIENT EVIDENCE")).isEqualTo(GateVerdict.INCOMPLETE)
+        assertThat(VerdictMapper.gateFromPandora("NOT ENOUGH DATA")).isEqualTo(GateVerdict.INCOMPLETE)
+        assertThat(VerdictMapper.gateFromPandora("INCOMPLETE")).isEqualTo(GateVerdict.INCOMPLETE)
         assertThat(VerdictMapper.gateFromPandora("WALLET_DRAINER")).isEqualTo(GateVerdict.BLOCK)
     }
 
