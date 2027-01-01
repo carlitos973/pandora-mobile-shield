@@ -63,6 +63,7 @@ import com.squeezecoin.pandorashield.ui.theme.Ink
 import com.squeezecoin.pandorashield.ui.theme.Lemon
 import com.squeezecoin.pandorashield.ui.theme.Mute
 import com.squeezecoin.pandorashield.ui.theme.Panel
+import com.squeezecoin.pandorashield.ui.theme.Cream
 import com.squeezecoin.pandorashield.ui.theme.PassGreen
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -159,6 +160,8 @@ private fun DashboardScreen(vm: ShieldViewModel, vpnRunning: Boolean, onToggleVp
             CounterCard("Calls screened", counts.callsScreened, Modifier.weight(1f))
             CounterCard("CAs checked", counts.casChecked, Modifier.weight(1f))
         }
+        Text("Live shield telemetry", color = Lemon, fontWeight = FontWeight.SemiBold)
+        Text("DNS blocks ${counts.domainsBlocked} · notifications scanned ${counts.linksScanned} · calls screened ${counts.callsScreened} · CAs checked ${counts.casChecked}", color = Mute, fontSize = 13.sp)
         LayerRow("Web & drainer blocker", settings.dnsShield && vpnRunning, "Local DNS VPN, no remote server")
         LayerRow("Link & CA scanner", settings.linkScanner, "Messages, Telegram, X, SimpleX, WhatsApp, Signal")
         LayerRow("Scam call screen", settings.callScreen, "Does not replace the dialer")
@@ -202,15 +205,19 @@ private fun ScanScreen(vm: ShieldViewModel, initial: String?) {
     var text by remember { mutableStateOf(initial.orEmpty()) }
     val result by vm.lastScan.collectAsState()
     val busy by vm.busy.collectAsState()
+    val err by vm.lastError.collectAsState()
+    val counts by vm.counts.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("Paste a link, CA, or wallet address", color = Lemon, fontWeight = FontWeight.Bold)
+        Text("Paste a link, CA, transaction, or wallet address", color = Lemon, fontWeight = FontWeight.Bold)
+        Text("DNS ${counts.domainsBlocked} · links ${counts.linksScanned} · calls ${counts.callsScreened} · CAs ${counts.casChecked}", color = Mute, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
             modifier = Modifier.fillMaxWidth().height(140.dp),
-            placeholder = { Text("https://… or Solana mint") },
+            placeholder = { Text("Mint, URL, or base64/base58 transaction") },
         )
+        err?.let { Text(it, color = BlockRed, fontSize = 13.sp) }
         Spacer(Modifier.height(8.dp))
         Button(
             onClick = { vm.scan(text, ScanKind.MANUAL) },
@@ -229,21 +236,136 @@ fun VerdictCard(result: ScanResult) {
         "HOLD" -> HoldAmber
         else -> PassGreen
     }
-    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("${result.gate.name} · ${result.headline}", color = color, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-            Text(result.pandoraVerdict, color = Lemon)
-            Text(result.subject, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-            Text(result.reason)
-            result.vitals?.let { v ->
-                Text(
-                    "Vitals: ${v.symbol ?: "?"} · liq ${v.liquidityUsd ?: "?"} · age h ${v.firstPoolAgeHours ?: "?"} · holders ${v.holdersCount ?: "?"} · mint ${v.mintAuthority ?: "?"} · freeze ${v.freezeAuthority ?: "?"}",
-                    color = Mute,
-                    fontSize = 12.sp,
-                )
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = color), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text(result.gate.name, color = Color(0xFF10140A), fontWeight = FontWeight.Black, fontSize = 28.sp)
+                Text(result.headline, color = Color(0xFF10140A), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(result.pandoraVerdict, color = Color(0xFF10140A))
             }
-            result.flags.forEach { Text("• ${it.text}", fontSize = 13.sp) }
-            Text(result.nextStep, color = Mute, fontSize = 13.sp)
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val v = result.vitals
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TokenLogo(v?.imageUrl, v?.symbol ?: result.subject.take(2))
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(v?.name ?: result.subject, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Cream)
+                        Text(v?.symbol?.let { "$$it" } ?: result.kind.name, color = Lemon)
+                    }
+                }
+                Text(result.subject, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Cream)
+                if (v != null) {
+                    VitalGrid(v)
+                    if (v.fromCache) Text("Showing cached vitals because live sources failed.", color = HoldAmber, fontSize = 12.sp)
+                    v.sources.forEach { s ->
+                        Text("${s.name}: ${if (s.ok) "ok" else s.detail}", color = if (s.ok) PassGreen else HoldAmber, fontSize = 12.sp)
+                    }
+                }
+                result.tx?.let { tx ->
+                    Text("Transaction ${tx.encoding} · fee payer ${tx.feePayer ?: "unknown"}", color = Cream, fontSize = 12.sp)
+                    tx.findings.forEach { Text("• ${it.text}", color = Cream, fontSize = 13.sp) }
+                    tx.diffs.forEach { Text("${it.asset} ${it.account.take(8)}… ${it.before} → ${it.after} (${it.delta})", color = Mute, fontSize = 12.sp) }
+                    if (tx.unknownPrograms.isNotEmpty()) Text("Unknown programs: ${tx.unknownPrograms.joinToString()}", color = HoldAmber, fontSize = 12.sp)
+                }
+                Text(result.reason, color = Cream)
+                result.flags.forEach { Text("• ${it.text}", color = Cream, fontSize = 13.sp) }
+                result.gaps.forEach { Text(it, color = HoldAmber, fontSize = 12.sp) }
+                Text(result.nextStep, color = Mute, fontSize = 13.sp)
+            }
+        }
+        ReceiptActions(result, context)
+    }
+}
+
+@Composable
+private fun TokenLogo(url: String?, fallback: String) {
+    if (!url.isNullOrBlank()) {
+        coil.compose.AsyncImage(
+            model = url,
+            contentDescription = fallback,
+            modifier = Modifier.size(48.dp),
+        )
+    } else {
+        Box(
+            Modifier.size(48.dp).background(Lemon, RoundedCornerShape(24.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(fallback.take(2).uppercase(), color = Color(0xFF1A1600), fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
+    val cells = listOf(
+        vital("Liquidity", v.liquidityUsd?.let { "$" + "%,.0f".format(it) }, v.liquidityUsd?.let { if (it < 5_000) "red" else "ok" }),
+        vital("Age", v.firstPoolAgeHours?.let { com.squeezecoin.pandorashield.engine.TokenRules.ago(it) }, v.firstPoolAgeHours?.let { if (it < 2) "red" else if (it < 24) "amber" else "ok" }),
+        vital("Price", v.priceUsd?.let { "$it" }, if (v.priceUsd != null) "ok" else null),
+        vital("FDV", v.fdvUsd?.let { "$" + "%,.0f".format(it) }, if (v.fdvUsd != null) "ok" else null),
+        vital("Market cap", v.marketCapUsd?.let { "$" + "%,.0f".format(it) }, if (v.marketCapUsd != null) "ok" else null),
+        vital("24h volume", v.volumeH24Usd?.let { "$" + "%,.0f".format(it) }, if (v.volumeH24Usd != null) "ok" else null),
+        vital("Pools", v.poolCount?.toString(), if (v.poolCount != null) "ok" else null),
+        vital("Holders", v.holdersCount?.toString(), v.holdersCount?.let { if (it < 100) "amber" else "ok" }),
+        vital("Top 10", v.top10Pct?.let { "%.1f%%".format(it) }, if (v.top10Pct != null) "ok" else null),
+        vital("Mint auth", v.mintAuthority?.let { if (it == "yes") "active" else "renounced" }, v.mintAuthority?.let { if (it == "yes") "red" else "ok" }),
+        vital("Freeze auth", v.freezeAuthority?.let { if (it == "yes") "active" else "renounced" }, v.freezeAuthority?.let { if (it == "yes") "amber" else "ok" }),
+    )
+    cells.chunked(2).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            row.forEach { cell ->
+                val c = when (cell.level) {
+                    "red" -> BlockRed
+                    "amber" -> HoldAmber
+                    "ok" -> PassGreen
+                    else -> Mute
+                }
+                Card(Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = Ink), shape = RoundedCornerShape(10.dp)) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(cell.value, color = c, fontWeight = FontWeight.Bold)
+                        Text(cell.label, color = Mute, fontSize = 11.sp)
+                    }
+                }
+            }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+private data class VitalCell(val label: String, val value: String, val level: String?)
+private fun vital(label: String, value: String?, level: String?) =
+    VitalCell(label, value ?: "unavailable", level)
+
+@Composable
+private fun ReceiptActions(result: ScanResult, context: android.content.Context) {
+    val id = result.receiptId ?: return
+    val hash = result.receiptHash ?: return
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFF4E04D)), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Receipt", color = Color(0xFF1A1600), fontWeight = FontWeight.Bold)
+            Text(id, color = Color(0xFF1A1600), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+            Text(hash, color = Color(0xFF1A1600), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = {
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("receipt", result.receiptJson ?: hash))
+                }) { Text("Copy", color = Color(0xFF1A1600), fontWeight = FontWeight.Bold) }
+                TextButton(onClick = {
+                    val json = result.receiptJson ?: return@TextButton
+                    val computed = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceiptJson(json)
+                    val msg = if (computed == hash) "Receipt hash verified" else "Receipt hash mismatch"
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                }) { Text("Verify", color = Color(0xFF1A1600), fontWeight = FontWeight.Bold) }
+                TextButton(onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "Pandora receipt $id\nSHA-256 $hash\n${result.receiptJson}")
+                    }
+                    context.startActivity(Intent.createChooser(send, "Share receipt"))
+                }) { Text("Share", color = Color(0xFF1A1600), fontWeight = FontWeight.Bold) }
+            }
         }
     }
 }

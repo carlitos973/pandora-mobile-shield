@@ -38,7 +38,7 @@ object VerdictMapper {
     fun nextStep(gate: GateVerdict, kind: ScanKind): String = when (gate) {
         GateVerdict.BLOCK -> when (kind) {
             ScanKind.CALL -> "Do not share codes or personal data. Hang up. " + CallRules.OTP_WARNING
-            ScanKind.CA, ScanKind.SHARE, ScanKind.CLIPBOARD ->
+            ScanKind.CA, ScanKind.SHARE, ScanKind.CLIPBOARD, ScanKind.TX ->
                 "Do not sign, swap, or connect a wallet. This mint or link tripped a Pandora red flag."
             else -> "Do not click its links and never connect your wallet."
         }

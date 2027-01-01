@@ -31,7 +31,7 @@ class LinkScannerService : NotificationListenerService() {
         app.appScope.launch {
             val settings = app.repo.settings.current()
             if (!settings.shieldEnabled || !settings.linkScanner) return@launch
-            val (result, receipt) = app.repo.scanAndStore(text, ScanKind.LINK, localOnly = true)
+            val (result, receipt) = app.repo.scanAndStore(text, ScanKind.LINK, localOnly = false)
             AlertPoster.postScan(this@LinkScannerService, result, receipt.receiptId)
         }
     }

@@ -17,8 +17,11 @@ class PandoraEngine(
     private val knownBadMints: Collection<String> = KNOWN_BAD_MINTS,
     private val vitalsClient: TokenVitalsClient = LocalOnlyVitalsClient(),
     private val engineClient: PandoraEngineClient = NullEngineClient(),
+    private val txSimulator: TxSimulator? = null,
 ) {
     suspend fun scanText(text: String, kind: ScanKind): ScanResult {
+        val tx = txSimulator?.inspect(text)
+        if (tx != null) return scanTx(text, kind, tx)
         val extracted = Extractor.extract(text)
         if (extracted.isEmpty()) {
             val host = Extractor.hostOf(text)
@@ -31,6 +34,7 @@ class PandoraEngine(
                 ItemKind.URL, ItemKind.DOMAIN -> scanDomain(Extractor.hostOf(item.value) ?: item.value, kind)
                 ItemKind.SOLANA_ADDRESS -> scanMint(item.value, kind)
                 ItemKind.EVM_ADDRESS -> scanEvm(item.value, kind)
+                ItemKind.SERIALIZED_TX -> hold(kind, item.value.take(24), "Serialized transaction was not decoded.")
             }
         }
         return worst(results).copy(extracted = extracted)
@@ -100,9 +104,12 @@ class PandoraEngine(
             VerdictMapper.tokenLevel(flags, if (vitals.source == "local" || vitals.source == "none") 0 else coreMissing)
         }
         val incomplete = pandora == "INSUFFICIENT EVIDENCE"
-        val reason = flags.filter { it.level == "red" || it.level == "amber" }
-            .joinToString(" ") { it.text }
-            .ifBlank { "No red flags found on the data available. No red flags does not mean safe." }
+        val reason = when {
+            incomplete -> (gaps.ifEmpty { listOf("Age and liquidity were not returned by any free source.") }).joinToString(" ")
+            else -> flags.filter { it.level == "red" || it.level == "amber" }
+                .joinToString(" ") { it.text }
+                .ifBlank { "No red flags found on the data available. No red flags does not mean safe." }
+        }
         return ScanResult(
             kind = kind,
             subject = mint,
@@ -115,6 +122,28 @@ class PandoraEngine(
             vitals = vitals,
             engine = engine,
             gaps = gaps,
+        )
+    }
+
+    private fun scanTx(text: String, kind: ScanKind, sim: TxSimulation): ScanResult {
+        val urls = Extractor.domains(text)
+        val blocked = urls.map { scanDomain(it, kind) }.filter { it.gate == GateVerdict.BLOCK }
+        val (gate, pandora) = TxSimulator().gate(sim, blocked.isNotEmpty())
+        val flags = sim.findings.map { Flag(it.level, it.code, it.text, "tx") } +
+            blocked.map { Flag("red", "blocked_domain", it.reason, "local") }
+        val reason = flags.filter { it.level == "red" || it.level == "amber" }.joinToString(" ") { it.text }
+            .ifBlank { "Simulation found no drainer-style instruction. No red flags does not mean safe." }
+        return ScanResult(
+            kind = if (kind == ScanKind.MANUAL || kind == ScanKind.SHARE || kind == ScanKind.CLIPBOARD) ScanKind.TX else kind,
+            subject = sim.feePayer ?: "serialized transaction",
+            gate = gate,
+            headline = VerdictMapper.headline(gate),
+            pandoraVerdict = pandora,
+            reason = reason,
+            nextStep = VerdictMapper.nextStep(gate, ScanKind.TX),
+            flags = flags,
+            tx = sim,
+            gaps = listOfNotNull(sim.simulationError),
         )
     }
 
@@ -205,6 +234,7 @@ class PandoraEngine(
         ScanKind.CLIPBOARD -> "Mobile Clipboard Check"
         ScanKind.SHARE -> "Mobile Share Check"
         ScanKind.MANUAL -> "Mobile Manual Check"
+        ScanKind.TX -> "Mobile Transaction Simulation"
     }
 
     companion object {

@@ -45,6 +45,7 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
 
     val lastScan = MutableStateFlow<ScanResult?>(null)
     val lastReceiptId = MutableStateFlow<String?>(null)
+    val lastError = MutableStateFlow<String?>(null)
     val exportJson = MutableStateFlow<String?>(null)
     val busy = MutableStateFlow(false)
 
@@ -64,10 +65,14 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
     fun scan(text: String, kind: ScanKind = ScanKind.MANUAL) = viewModelScope.launch {
         if (text.isBlank()) return@launch
         busy.value = true
+        lastError.value = null
         try {
             val (result, receipt) = repo.scanAndStore(text, kind, localOnly = false)
             lastScan.value = result
             lastReceiptId.value = receipt.receiptId
+        } catch (e: Exception) {
+            lastError.value = "${e.javaClass.simpleName}: ${e.message}"
+            com.squeezecoin.pandorashield.engine.ShieldLog.e("Scan failed", e)
         } finally {
             busy.value = false
         }

@@ -1,93 +1,103 @@
 package com.squeezecoin.pandorashield.engine
 
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONObject
 import java.time.Instant
-import java.util.concurrent.TimeUnit
+import java.time.OffsetDateTime
 
-/**
- * Free, keyless GeckoTerminal public API. Used only when the owner leaves
- * "free on-chain vitals" enabled. Failures become data gaps, never a crash.
- */
+data class GeckoSnapshot(
+    val ok: Boolean,
+    val error: String? = null,
+    val name: String? = null,
+    val symbol: String? = null,
+    val imageUrl: String? = null,
+    val priceUsd: Double? = null,
+    val fdvUsd: Double? = null,
+    val marketCapUsd: Double? = null,
+    val liquidityUsd: Double? = null,
+    val volumeH24Usd: Double? = null,
+    val firstPoolAgeHours: Double? = null,
+    val poolCount: Int? = null,
+    val holdersCount: Int? = null,
+    val top10Pct: Double? = null,
+    val mintAuthority: String? = null,
+    val freezeAuthority: String? = null,
+    val isHoneypot: String? = null,
+    val developerHoldingPct: Double? = null,
+)
+
 class GeckoTerminalClient(
-    private val http: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build(),
     private val baseUrl: String = "https://api.geckoterminal.com/api/v2",
-) : TokenVitalsClient {
-    override val name = "geckoterminal"
-    override val paid = false
-
-    override suspend fun fetch(mint: String): TokenVitals {
-        if (!Extractor.isSolanaAddress(mint)) {
-            return TokenVitals(mint, source = name, gaps = listOf("Not a Solana address."))
+) {
+    suspend fun fetch(mint: String): GeckoSnapshot {
+        val token = HttpJson.get("$baseUrl/networks/solana/tokens/$mint")
+        val info = HttpJson.get("$baseUrl/networks/solana/tokens/$mint/info")
+        val pools = HttpJson.get("$baseUrl/networks/solana/tokens/$mint/pools")
+        if (!token.ok && !info.ok && !pools.ok) {
+            return GeckoSnapshot(false, listOfNotNull(token.error, info.error, pools.error).joinToString("; "))
         }
-        val gaps = mutableListOf<String>()
-        val token = getJson("$baseUrl/networks/solana/tokens/$mint")
-        val info = getJson("$baseUrl/networks/solana/tokens/$mint/info")
-        val pools = getJson("$baseUrl/networks/solana/tokens/$mint/pools")
-        if (token == null) gaps += "GeckoTerminal token endpoint unavailable."
-        if (info == null) gaps += "GeckoTerminal info endpoint unavailable."
-        if (pools == null) gaps += "GeckoTerminal pools endpoint unavailable."
-
-        val ta = token?.optJSONObject("data")?.optJSONObject("attributes")
-        val ia = info?.optJSONObject("data")?.optJSONObject("attributes")
-        val poolArr = pools?.optJSONArray("data")
+        val ta = token.json?.optJSONObject("data")?.optJSONObject("attributes")
+        val ia = info.json?.optJSONObject("data")?.optJSONObject("attributes")
+        val poolArr = pools.json?.optJSONArray("data")
+        var sum = 0.0
+        var sawReserve = false
         var oldest: Double? = null
         var poolCount = 0
         if (poolArr != null) {
             poolCount = poolArr.length()
             val now = Instant.now().epochSecond
             for (i in 0 until poolArr.length()) {
-                val created = poolArr.optJSONObject(i)?.optJSONObject("attributes")?.optString("pool_created_at")
-                val ts = parseTime(created) ?: continue
+                val attrs = poolArr.optJSONObject(i)?.optJSONObject("attributes") ?: continue
+                attrs.optString("reserve_in_usd").toDoubleOrNull()?.let {
+                    sum += it
+                    sawReserve = true
+                }
+                val ts = parseTime(attrs.optString("pool_created_at")) ?: continue
                 val ageH = (now - ts) / 3600.0
                 oldest = if (oldest == null) ageH else maxOf(oldest, ageH)
             }
         }
+        val totalReserve = ta?.optString("total_reserve_in_usd")?.toDoubleOrNull()
         val holders = ia?.optJSONObject("holders")
-        return TokenVitals(
-            mint = mint,
-            name = ta?.optString("name")?.ifBlank { ia?.optString("name") },
-            symbol = ta?.optString("symbol")?.ifBlank { ia?.optString("symbol") },
+        val top10 = holders?.optJSONObject("distribution_percentage")?.optString("top_10")?.toDoubleOrNull()
+        val errors = listOfNotNull(
+            if (!token.ok) "token: ${token.error}" else null,
+            if (!info.ok) "info: ${info.error}" else null,
+            if (!pools.ok) "pools: ${pools.error}" else null,
+        )
+        return GeckoSnapshot(
+            ok = ta != null || ia != null || poolCount > 0,
+            error = errors.takeIf { it.isNotEmpty() }?.joinToString("; "),
+            name = text(ta, "name") ?: text(ia, "name"),
+            symbol = text(ta, "symbol") ?: text(ia, "symbol"),
+            imageUrl = text(ta, "image_url") ?: text(ia, "image_url"),
             priceUsd = ta?.optString("price_usd")?.toDoubleOrNull(),
             fdvUsd = ta?.optString("fdv_usd")?.toDoubleOrNull(),
-            liquidityUsd = ta?.optString("total_reserve_in_usd")?.toDoubleOrNull(),
+            marketCapUsd = ta?.optString("market_cap_usd")?.toDoubleOrNull(),
+            liquidityUsd = if (sawReserve) sum else totalReserve,
             volumeH24Usd = ta?.optJSONObject("volume_usd")?.optString("h24")?.toDoubleOrNull(),
             firstPoolAgeHours = oldest,
-            poolCount = if (poolCount == 0) null else poolCount,
+            poolCount = poolCount.takeIf { it > 0 },
             holdersCount = holders?.optInt("count")?.takeIf { holders.has("count") },
-            mintAuthority = ia?.optString("mint_authority")?.ifBlank { null },
-            freezeAuthority = ia?.optString("freeze_authority")?.ifBlank { null },
-            isHoneypot = ia?.optString("is_honeypot")?.ifBlank { null },
+            top10Pct = top10,
+            mintAuthority = text(ia, "mint_authority"),
+            freezeAuthority = text(ia, "freeze_authority"),
+            isHoneypot = text(ia, "is_honeypot"),
             developerHoldingPct = ia?.optString("developer_holding_percentage")?.toDoubleOrNull(),
-            source = name,
-            gaps = gaps,
         )
     }
 
-    private fun getJson(url: String): JSONObject? {
-        return try {
-            val req = Request.Builder().url(url).header("Accept", "application/json").build()
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val body = resp.body?.string() ?: return null
-                JSONObject(body)
-            }
-        } catch (_: Exception) {
-            null
-        }
+    private fun text(obj: JSONObject?, key: String): String? {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) return null
+        return obj.optString(key).takeIf { it.isNotBlank() && it != "null" }
     }
 
     private fun parseTime(s: String?): Long? {
         if (s.isNullOrBlank()) return null
         return try {
-            Instant.parse(s.replace("Z", "Z")).epochSecond
+            Instant.parse(s).epochSecond
         } catch (_: Exception) {
             try {
-                Instant.parse(s).epochSecond
+                OffsetDateTime.parse(s).toEpochSecond()
             } catch (_: Exception) {
                 null
             }

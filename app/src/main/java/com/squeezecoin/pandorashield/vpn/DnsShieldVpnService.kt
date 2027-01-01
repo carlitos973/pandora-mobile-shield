@@ -16,6 +16,7 @@ import com.squeezecoin.pandorashield.engine.DnsPacket
 import com.squeezecoin.pandorashield.engine.DomainMatcher
 import com.squeezecoin.pandorashield.engine.Extractor
 import com.squeezecoin.pandorashield.engine.ScanKind
+import com.squeezecoin.pandorashield.engine.ShieldLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,13 +68,22 @@ class DnsShieldVpnService : VpnService() {
         if (running.getAndSet(true)) return
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
         ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(), type)
+        val plan = VpnShieldPlan.forPackage(packageName)
         val builder = Builder()
-            .setSession("Pandora DNS Shield")
+            .setSession(plan.session)
             .setMtu(1500)
             .addAddress(VPN_ADDR4, 32)
             .addDnsServer(VPN_DNS4)
             .addRoute(VPN_DNS4, 32)
             .setBlocking(true)
+        if (plan.excludesOwnTraffic()) {
+            try {
+                builder.addDisallowedApplication(plan.ownPackage)
+                ShieldLog.i("VPN excludes own package ${plan.ownPackage}")
+            } catch (e: Exception) {
+                ShieldLog.e("Could not exclude own package from VPN", e)
+            }
+        }
         try {
             builder.addAddress(VPN_ADDR6, 128)
             builder.addDnsServer(VPN_DNS6)

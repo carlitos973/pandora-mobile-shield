@@ -2,8 +2,11 @@ package com.squeezecoin.pandorashield.data
 
 import android.content.Context
 import com.squeezecoin.pandorashield.engine.CoinGeckoProClient
-import com.squeezecoin.pandorashield.engine.GeckoTerminalClient
+import com.squeezecoin.pandorashield.engine.CompositeVitalsClient
 import com.squeezecoin.pandorashield.engine.LocalOnlyVitalsClient
+import com.squeezecoin.pandorashield.engine.TxSimulator
+import com.squeezecoin.pandorashield.engine.VitalsCache
+import java.io.File
 import com.squeezecoin.pandorashield.engine.NullEngineClient
 import com.squeezecoin.pandorashield.engine.PandoraEngine
 import com.squeezecoin.pandorashield.engine.PandoraEngineClient
@@ -63,6 +66,7 @@ class ShieldRepository(private val context: Context) {
             allowlist = { allow },
             vitalsClient = vitalsClient(s),
             engineClient = engineClient(s),
+            txSimulator = TxSimulator(),
         )
     }
 
@@ -77,13 +81,14 @@ class ShieldRepository(private val context: Context) {
         )
     }
 
-    suspend fun scanAndStore(text: String, kind: ScanKind, localOnly: Boolean = false): Pair<ScanResult, ReceiptEntity> {
-        val eng = if (localOnly) localEngine() else engine()
-        val result = eng.scanText(text, kind)
-        val stored = store(result, eng)
-        bump(kind)
-        return result to stored
-    }
+    suspend fun scanAndStore(text: String, kind: ScanKind, localOnly: Boolean = false): Pair<ScanResult, ReceiptEntity> =
+        withContext(Dispatchers.IO) {
+            val eng = if (localOnly) localEngine() else engine()
+            val scanned = eng.scanText(text, kind)
+            val stored = store(scanned, eng)
+            bump(kind)
+            scanned.copy(receiptId = stored.receiptId, receiptHash = stored.hash, receiptJson = stored.json) to stored
+        }
 
     suspend fun scanDomainAndStore(host: String, kind: ScanKind): Pair<ScanResult, ReceiptEntity> {
         val eng = localEngine()
@@ -159,7 +164,7 @@ class ShieldRepository(private val context: Context) {
     private suspend fun bump(kind: ScanKind) {
         when (kind) {
             ScanKind.LINK -> increment("links_scanned")
-            ScanKind.CA, ScanKind.SHARE, ScanKind.CLIPBOARD, ScanKind.MANUAL -> increment("cas_checked")
+            ScanKind.CA, ScanKind.SHARE, ScanKind.CLIPBOARD, ScanKind.MANUAL, ScanKind.TX -> increment("cas_checked")
             ScanKind.DNS -> increment("domains_blocked")
             ScanKind.CALL -> increment("calls_screened")
         }
@@ -172,7 +177,7 @@ class ShieldRepository(private val context: Context) {
 
     private fun vitalsClient(s: ShieldSettings): TokenVitalsClient = when {
         s.paidCoinGecko && s.coinGeckoKey.isNotBlank() -> CoinGeckoProClient(s.coinGeckoKey)
-        s.freeVitals -> GeckoTerminalClient()
+        s.freeVitals -> CompositeVitalsClient(cache = VitalsCache(File(context.filesDir, "vitals-cache.json")))
         else -> LocalOnlyVitalsClient()
     }
 
