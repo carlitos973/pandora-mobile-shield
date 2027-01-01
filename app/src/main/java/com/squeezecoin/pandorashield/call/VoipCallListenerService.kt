@@ -21,7 +21,11 @@ class VoipCallListenerService : NotificationListenerService() {
             subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
         ) ?: return
         PandoraApp.instance.appScope.launch {
-            VoipCallHandler.handle(this@VoipCallListenerService, sbn.key ?: sbn.id.toString(), notice)
+            try {
+                VoipCallHandler.handle(this@VoipCallListenerService, sbn.key ?: sbn.id.toString(), notice)
+            } catch (error: Exception) {
+                com.squeezecoin.pandorashield.engine.ShieldLog.e("VoIP notification handling failed", error)
+            }
         }
     }
 }

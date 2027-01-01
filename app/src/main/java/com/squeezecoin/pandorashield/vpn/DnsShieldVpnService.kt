@@ -17,6 +17,7 @@ import com.squeezecoin.pandorashield.engine.DomainMatcher
 import com.squeezecoin.pandorashield.engine.Extractor
 import com.squeezecoin.pandorashield.engine.ScanKind
 import com.squeezecoin.pandorashield.engine.ShieldLog
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,7 +38,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * addresses enter the TUN; every other packet stays on the normal network path.
  */
 class DnsShieldVpnService : VpnService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
+            ShieldLog.e("DNS shield loop failed", error)
+        },
+    )
     private var tun: ParcelFileDescriptor? = null
     private var loopJob: Job? = null
     private val running = AtomicBoolean(false)
@@ -133,15 +138,20 @@ class DnsShieldVpnService : VpnService() {
             if (n <= 0) continue
             val query = DnsPacket.parseUdpDns(buf, n) ?: continue
             val host = Extractor.normalizeHost(query.qname)
-            val settings = repo.settings.current()
-            val match = DomainMatcher.match(host, repo.blockedDomains(), repo.allowDomains())
-            val dnsResponse = if (match.blocked) {
-                runBlocking {
-                    repo.scanDomainAndStore(host, ScanKind.DNS)
+            val dnsResponse = try {
+                val settings = repo.settings.current()
+                val match = DomainMatcher.match(host, repo.blockedDomains(), repo.allowDomains())
+                if (match.blocked) {
+                    runBlocking {
+                        repo.scanDomainAndStore(host, ScanKind.DNS)
+                    }
+                    if (settings.nxdomain) DnsPacket.buildNxDomain(query) else DnsPacket.buildSinkhole(query)
+                } else {
+                    forward(query.dnsPayload) ?: DnsPacket.buildNxDomain(query)
                 }
-                if (settings.nxdomain) DnsPacket.buildNxDomain(query) else DnsPacket.buildSinkhole(query)
-            } else {
-                forward(query.dnsPayload) ?: DnsPacket.buildNxDomain(query)
+            } catch (error: Exception) {
+                ShieldLog.e("DNS shield query failed for $host", error)
+                DnsPacket.buildNxDomain(query)
             }
             val response = DnsPacket.wrapUdpResponse(query, dnsResponse)
             try {

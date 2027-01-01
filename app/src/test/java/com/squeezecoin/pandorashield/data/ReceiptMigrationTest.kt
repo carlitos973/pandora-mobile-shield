@@ -14,6 +14,10 @@ class ReceiptMigrationTest {
         sqlite(db, "INSERT INTO receipts VALUES ('PBM-2','def','DNS','PASS','CLEAN','example.com','r','h','{}',2);")
         AppDatabase.MIGRATION_1_2_SQL.forEach { sqlite(db, it) }
         AppDatabase.MIGRATION_2_3_SQL.forEach { sqlite(db, it) }
+        AppDatabase.MIGRATION_3_4_SQL.forEach { sqlite(db, it) }
+        val cols = sqlite(db, "SELECT name FROM pragma_table_info('receipts');")
+        assertThat(cols).contains("dedupeKey")
+        assertThat(cols).doesNotContain("dedupKey")
         val badge = sqlite(db, "SELECT capabilityBadge FROM receipts WHERE receiptId='PBM-1';")
         assertThat(badge.trim()).isEqualTo("CAN_BLOCK")
         val call = sqlite(db, "SELECT sourceKind, flagged FROM receipts WHERE receiptId='PBM-1';")

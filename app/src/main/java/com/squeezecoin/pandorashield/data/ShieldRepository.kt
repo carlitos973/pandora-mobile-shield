@@ -140,7 +140,6 @@ class ShieldRepository(private val context: Context) {
                 sourceKind = "NOTIFY_ALL",
                 flagged = false,
                 dedupeKey = dedupeKey,
-                dedupKey = dedupeKey,
                 capabilityBadge = "WARN_ONLY",
                 packageName = packageName,
             ),
@@ -225,7 +224,6 @@ class ShieldRepository(private val context: Context) {
             sourceKind = sourceKind,
             flagged = result.gate.name != "PASS",
             dedupeKey = dedupeKey,
-            dedupKey = dedupeKey,
             capabilityBadge = if (sourceKind == "PSTN_CALL" || sourceKind == "DNS") "CAN_BLOCK" else "WARN_ONLY",
             packageName = null,
         )

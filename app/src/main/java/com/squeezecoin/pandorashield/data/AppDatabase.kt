@@ -15,8 +15,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ReceiptEntity::class,
         CounterEntity::class,
     ],
-    version = 3,
-    exportSchema = false,
+    version = 4,
+    exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun blocked(): BlockedDomainDao
@@ -64,13 +64,64 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_3_4_SQL.forEach { db.execSQL(it) }
+            }
+        }
+
+        /**
+         * v3 shipped both dedupeKey and dedupKey. v4 keeps dedupeKey only.
+         * The table is rebuilt because minSdk 29 devices may not support DROP COLUMN.
+         */
+        val MIGRATION_3_4_SQL = listOf(
+            """
+            CREATE TABLE IF NOT EXISTS receipts_v4 (
+                receiptId TEXT NOT NULL PRIMARY KEY,
+                hash TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                gate TEXT NOT NULL,
+                pandoraVerdict TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                headline TEXT NOT NULL,
+                json TEXT NOT NULL,
+                createdAt INTEGER NOT NULL,
+                sourceKind TEXT NOT NULL DEFAULT 'NOTIFY_ALL',
+                flagged INTEGER NOT NULL DEFAULT 0,
+                dedupeKey TEXT,
+                capabilityBadge TEXT NOT NULL DEFAULT 'WARN_ONLY',
+                packageName TEXT
+            )
+            """.trimIndent(),
+            """
+            INSERT INTO receipts_v4 (
+                receiptId, hash, kind, gate, pandoraVerdict, subject, reason, headline, json,
+                createdAt, sourceKind, flagged, dedupeKey, capabilityBadge, packageName
+            )
+            SELECT receiptId, hash, kind, gate, pandoraVerdict, subject, reason, headline, json,
+                createdAt,
+                COALESCE(sourceKind, 'NOTIFY_ALL'),
+                COALESCE(flagged, 0),
+                COALESCE(dedupeKey, dedupKey),
+                COALESCE(capabilityBadge, 'WARN_ONLY'),
+                packageName
+            FROM receipts
+            """.trimIndent(),
+            "DROP TABLE receipts",
+            "ALTER TABLE receipts_v4 RENAME TO receipts",
+            "CREATE UNIQUE INDEX IF NOT EXISTS index_receipts_dedupeKey ON receipts(dedupeKey)",
+        )
+
         fun get(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "pandora-shield.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3, MIGRATION_3_4)
+                    .fallbackToDestructiveMigrationOnDowngrade()
+                    .build().also { instance = it }
             }
         }
     }

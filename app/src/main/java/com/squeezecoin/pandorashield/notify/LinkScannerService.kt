@@ -36,6 +36,7 @@ class LinkScannerService : NotificationListenerService() {
         val voip = VoipCallParser.parse(pkg, sbn.notification.category, title, text, callStyle = callStyle)
         val app = PandoraApp.instance
         app.appScope.launch {
+          try {
             val settings = app.repo.settings.current()
             if (!settings.shieldEnabled) return@launch
             if (voip != null && settings.callScreen && settings.voipWarnings) {
@@ -65,6 +66,9 @@ class LinkScannerService : NotificationListenerService() {
             if (result.gate != GateVerdict.PASS || watch) {
                 AlertPoster.postScan(this@LinkScannerService, result, receipt.receiptId)
             }
+          } catch (error: Exception) {
+            com.squeezecoin.pandorashield.engine.ShieldLog.e("Notification scan failed", error)
+          }
         }
     }
 }

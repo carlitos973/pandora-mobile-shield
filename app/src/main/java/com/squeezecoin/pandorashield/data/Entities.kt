@@ -1,5 +1,6 @@
 package com.squeezecoin.pandorashield.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -27,7 +28,10 @@ data class UserNumber(
     val addedAt: Long = System.currentTimeMillis(),
 )
 
-@Entity(tableName = "receipts")
+@Entity(
+    tableName = "receipts",
+    indices = [Index(value = ["dedupeKey"], unique = true, name = "index_receipts_dedupeKey")],
+)
 data class ReceiptEntity(
     @PrimaryKey val receiptId: String,
     val hash: String,
@@ -39,11 +43,10 @@ data class ReceiptEntity(
     val headline: String,
     val json: String,
     val createdAt: Long = System.currentTimeMillis(),
-    val sourceKind: String = "NOTIFY_ALL",
-    val flagged: Boolean = false,
+    @ColumnInfo(defaultValue = "NOTIFY_ALL") val sourceKind: String = "NOTIFY_ALL",
+    @ColumnInfo(defaultValue = "0") val flagged: Boolean = false,
     val dedupeKey: String? = null,
-    val dedupKey: String? = null,
-    val capabilityBadge: String = "WARN_ONLY",
+    @ColumnInfo(defaultValue = "WARN_ONLY") val capabilityBadge: String = "WARN_ONLY",
     val packageName: String? = null,
 )
 

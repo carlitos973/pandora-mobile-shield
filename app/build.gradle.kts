@@ -51,9 +51,18 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.maxHeapSize = "2g"
+            val robolectricJars = File("/tmp/robolectric")
+            if (robolectricJars.isDirectory) {
+                it.systemProperty("robolectric.dependency.dir", robolectricJars.absolutePath)
+            }
         }
+    }
+    sourceSets {
+        getByName("test").assets.srcDir("$projectDir/schemas")
+        getByName("debug").assets.srcDir("$projectDir/schemas")
     }
 }
 
@@ -90,4 +99,11 @@ dependencies {
     testImplementation("com.google.truth:truth:1.4.4")
     testImplementation("org.json:json:20240303")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("androidx.room:room-testing:2.6.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
