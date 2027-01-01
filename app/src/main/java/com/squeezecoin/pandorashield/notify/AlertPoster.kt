@@ -51,6 +51,7 @@ object AlertPoster {
             GateVerdict.BLOCK -> 0xFFFF5C5C.toInt()
             GateVerdict.HOLD, GateVerdict.INCOMPLETE -> 0xFFFFA94D.toInt()
             GateVerdict.PASS -> 0xFF51CF66.toInt()
+            GateVerdict.ISSUER -> 0xFF3D7EFF.toInt()
         }
         val n = NotificationCompat.Builder(context, PandoraApp.CH_ALERTS)
             .setSmallIcon(R.drawable.ic_shield)

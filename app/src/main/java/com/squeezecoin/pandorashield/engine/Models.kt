@@ -1,6 +1,6 @@
 package com.squeezecoin.pandorashield.engine
 
-enum class GateVerdict { PASS, HOLD, BLOCK, INCOMPLETE }
+enum class GateVerdict { PASS, HOLD, BLOCK, INCOMPLETE, ISSUER }
 
 enum class ScanKind { DNS, LINK, CALL, CA, CLIPBOARD, SHARE, MANUAL, TX }
 
@@ -37,6 +37,9 @@ data class TokenVitals(
     val mainPoolLiquidityUsd: Double? = null,
     val bondingCurveUsd: Double? = null,
     val volumeH24Usd: Double? = null,
+    val volumeDexMainPairUsd: Double? = null,
+    val volumeGeckoUsd: Double? = null,
+    val supplyUi: Double? = null,
     val firstPoolAgeHours: Double? = null,
     val launchDate: String? = null,
     val launchSignature: String? = null,

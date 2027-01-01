@@ -20,7 +20,7 @@ class PoolChainVerifier(
         solPriceUsd: Double?,
     ): List<PoolView> {
         if (tokenPriceUsd == null) return pools
-        val gate = Semaphore(6)
+        val gate = Semaphore(SolanaRpcClient.rpcConcurrency())
         return coroutineScope {
             pools.map { pool ->
                 async {

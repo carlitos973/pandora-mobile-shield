@@ -242,37 +242,39 @@ fun VerdictCard(result: ScanResult) {
     val color = when (result.gate.name) {
         "BLOCK" -> BlockRed
         "HOLD", "INCOMPLETE" -> HoldAmber
+        "ISSUER" -> Color(0xFF3D7EFF)
         else -> PassGreen
     }
+    val ink = if (result.gate.name == "ISSUER") Cream else Color(0xFF10140A)
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(colors = CardDefaults.cardColors(containerColor = color), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text(result.gate.name, color = Color(0xFF10140A), fontWeight = FontWeight.Black, fontSize = 28.sp)
-                Text(result.headline, color = Color(0xFF10140A), fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text(result.pandoraVerdict, color = Color(0xFF10140A))
-                if (!result.checksComplete) {
+                Text(if (result.gate.name == "ISSUER") "STABLECOIN" else result.gate.name, color = ink, fontWeight = FontWeight.Black, fontSize = 28.sp)
+                Text(result.headline, color = ink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(result.pandoraVerdict, color = ink)
+                if (!result.checksComplete || result.receiptHash == null) {
                     Spacer(Modifier.height(8.dp))
-                    Text("Receipt updates when checks finish", color = Color(0xFF10140A), fontSize = 12.sp)
+                    Text("Receipt updates when checks finish", color = ink, fontSize = 12.sp)
                 }
                 result.receiptHash?.let { hash ->
                     Spacer(Modifier.height(8.dp))
                     ReceiptHashBlock(
                         hash = hash,
                         anchor = result.anchorSignature,
-                        ink = Color(0xFF10140A),
+                        ink = ink,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = {
                             val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                             cm.setPrimaryClip(android.content.ClipData.newPlainText("receipt-hash", hash))
-                        }) { Text("Copy hash", color = Color(0xFF10140A), fontWeight = FontWeight.Bold) }
+                        }) { Text("Copy hash", color = ink, fontWeight = FontWeight.Bold) }
                         TextButton(onClick = {
                             val json = result.receiptJson ?: return@TextButton
                             val computed = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceiptJson(json)
                             val msg = if (computed == hash) "Receipt hash verified" else "Receipt hash mismatch"
                             android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
-                        }) { Text("Verify", color = Color(0xFF10140A), fontWeight = FontWeight.Bold) }
+                        }) { Text("Verify", color = ink, fontWeight = FontWeight.Bold) }
                     }
                 }
             }
@@ -345,12 +347,12 @@ private fun TokenLogo(url: String?, fallback: String) {
 @Composable
 private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
     val cells = listOf(
-        checkedVital(v, "Liquidity", "liquidity", v.liquidityUsd?.let { "$" + "%,.0f".format(it) }, v.liquidityUsd?.let { if (it < 5_000) "red" else "ok" }),
+        checkedVital(v, "Liquidity", "liquidity", v.liquidityUsd?.let { compactUsd(it) }, v.liquidityUsd?.let { if (it < 5_000) "red" else "ok" }),
         checkedVital(
             v,
             "Main pool",
             "main pool",
-            v.mainPoolLiquidityUsd?.let { usd -> "$" + "%,.0f".format(usd) },
+            v.mainPoolLiquidityUsd?.let { usd -> compactUsd(usd) },
             if (v.mainPoolLiquidityUsd != null) "ok" else null,
         ).let { cell ->
             val dex = v.mainPoolDex ?: "pool"
@@ -372,10 +374,10 @@ private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
             if (v.launchDate == null) cell else cell.copy(detail = ago)
         },
         checkedVital(v, "Price", "price", v.priceUsd?.let { com.squeezecoin.pandorashield.engine.LiquidityMath.formatPrice(it) }, if (v.priceUsd != null) "ok" else null),
-        checkedVital(v, "FDV", "fdv", v.fdvUsd?.let { "$" + "%,.0f".format(it) }, if (v.fdvUsd != null) "ok" else null),
-        checkedVital(v, "Market cap", "market cap", v.marketCapUsd?.let { "$" + "%,.0f".format(it) }, if (v.marketCapUsd != null) "ok" else null),
-        checkedVital(v, "Supply", "supply", v.supply, if (v.supply != null) "ok" else null),
-        checkedVital(v, "24h volume", "volume", v.volumeH24Usd?.let { "$" + "%,.0f".format(it) }, if (v.volumeH24Usd != null) "ok" else null),
+        checkedVital(v, "FDV", "fdv", v.fdvUsd?.let { compactUsd(it) }, if (v.fdvUsd != null) "ok" else null),
+        checkedVital(v, "Market cap", "market cap", v.marketCapUsd?.let { compactUsd(it) }, if (v.marketCapUsd != null) "ok" else null),
+        checkedVital(v, "Supply", "supply", v.supplyUi?.let { compactTokens(it) } ?: v.supply, if (v.supply != null) "ok" else null),
+        volumeVital(v),
         vital(
             "Pools",
             when {
@@ -495,6 +497,38 @@ private fun checkedVital(
     }
     val why = check?.note?.takeIf { it.isNotBlank() }
     return VitalCell(label, "$value Unconfirmed, $source", "caution", why)
+}
+
+private fun volumeVital(v: com.squeezecoin.pandorashield.engine.TokenVitals): VitalCell {
+    val dex = v.volumeDexMainPairUsd
+    val gecko = v.volumeGeckoUsd
+    val primary = dex ?: gecko ?: v.volumeH24Usd ?: return VitalCell("24h volume", "unavailable", null)
+    val scope = if (dex != null) "DexScreener (main pair)" else "GeckoTerminal (all pools)"
+    val detail = if (dex != null && gecko != null) "GeckoTerminal (all pools): ${compactUsd(gecko)}" else null
+    return VitalCell("24h volume · $scope", compactUsd(primary), "ok", "Market feed", detail)
+}
+
+internal fun compactUsd(value: Double): String {
+    val abs = kotlin.math.abs(value)
+    val scaled = when {
+        abs >= 1_000_000_000_000 -> value / 1_000_000_000_000 to "T"
+        abs >= 1_000_000_000 -> value / 1_000_000_000 to "B"
+        abs >= 1_000_000 -> value / 1_000_000 to "M"
+        abs >= 10_000 -> value / 1_000 to "K"
+        else -> return "$" + "%,.0f".format(value)
+    }
+    return "$" + "%.2f".format(scaled.first) + scaled.second
+}
+
+internal fun compactTokens(value: Double): String {
+    val abs = kotlin.math.abs(value)
+    val scaled = when {
+        abs >= 1_000_000_000_000 -> value / 1_000_000_000_000 to "T"
+        abs >= 1_000_000_000 -> value / 1_000_000_000 to "B"
+        abs >= 1_000_000 -> value / 1_000_000 to "M"
+        else -> return "%,.2f".format(value) + " tokens"
+    }
+    return "%.2f".format(scaled.first) + scaled.second + " tokens"
 }
 
 private fun shortAddr(value: String): String =
@@ -628,6 +662,7 @@ private fun ReceiptRow(row: ReceiptEntity) {
     val color = when (row.gate) {
         "BLOCK" -> BlockRed
         "HOLD", "INCOMPLETE" -> HoldAmber
+        "ISSUER" -> Color(0xFF3D7EFF)
         else -> PassGreen
     }
     val time = SimpleDateFormat("MMM d HH:mm", Locale.US).format(Date(row.createdAt))

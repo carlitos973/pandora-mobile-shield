@@ -38,7 +38,19 @@ class LiveGenesisAndTimingTest {
     }
 
     @Test
+    fun deviceConcurrencyFirstRenderForMajorMintsIsUnderFifteenSeconds() = runBlocking {
+        System.setProperty("pandora.rpc.concurrency", "2")
+        println("TIMING concurrency=2")
+        firstRenderForMajorMintsIsUnderFifteenSeconds()
+        System.clearProperty("pandora.rpc.concurrency")
+        Unit
+    }
+
+    @Test
     fun firstRenderForMajorMintsIsUnderFifteenSeconds() = runBlocking {
+        if (System.getProperty("pandora.rpc.concurrency") == null) {
+            System.setProperty("pandora.rpc.concurrency", "3")
+        }
         val cases = listOf(
             "SQUEEZE" to "AmSLebuF5rPu1GeWswy9TV5baQtQzKVsGGrK5raEbunt",
             "BONK" to "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",

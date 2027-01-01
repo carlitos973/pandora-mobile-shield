@@ -118,23 +118,20 @@ class PandoraEngine(
         flags += TokenRules.engineFlags(engine)
         if (!engine.available) gaps += "Pandora engine scam-program trace not included: ${engine.reason ?: "not run"}."
         val judged = confirmedOnly(vitals)
-        val safetyPending = vitals.pendingFields.any { it in SAFETY_FIELDS }
-        val safetyMissing = listOf(
-            judged.liquidityUsd,
-            judged.priceUsd,
-            judged.supply,
-            judged.mintAuthority,
-            judged.freezeAuthority,
-        ).count { it == null } + if (vitals.mint in LiquidityMath.ISSUER_STABLECOINS || vitals.checks.any { it.field == "top10" && it.status == "confirmed" }) 0 else 1
+        fun confirmed(field: String) = vitals.checks.any { it.field == field && it.status == "confirmed" }
+        val gatingConfirmed = listOf("liquidity", "price", "supply", "fdv", "mint authority", "freeze authority", "top10").all { confirmed(it) }
+        val safetyPending = vitals.pendingFields.any { it in SAFETY_FIELDS } || !gatingConfirmed
         val coreMissing = when {
             vitals.source == "local" || vitals.source == "none" -> 0
-            safetyPending || safetyMissing > 0 -> 2
+            safetyPending -> 2
             else -> 0
         }
-        val (pandora, gate) = if (flags.any { it.level == "red" }) {
-            "HIGH RISK" to GateVerdict.BLOCK
-        } else {
-            VerdictMapper.tokenLevel(flags, coreMissing)
+        val issuer = LiquidityMath.issuerName(mint)
+        val (pandora, gate) = when {
+            flags.any { it.level == "red" } -> "HIGH RISK" to GateVerdict.BLOCK
+            !gatingConfirmed -> "VERIFYING" to GateVerdict.INCOMPLETE
+            issuer != null -> "ISSUER-CONTROLLED STABLECOIN" to GateVerdict.ISSUER
+            else -> VerdictMapper.tokenLevel(flags, coreMissing)
         }
         fun unconfirmed(field: String) = vitals.checks.any { it.field == field && it.status != "confirmed" }
         if (unconfirmed("liquidity") || vitals.liquidityUsd == null && vitals.checks.isNotEmpty()) {
@@ -143,9 +140,13 @@ class PandoraEngine(
         if (unconfirmed("age hours")) flags += Flag("info", "age_unconfirmed", "Token age check could not be confirmed.", "accuracy")
         if (unconfirmed("mint authority")) flags += Flag("info", "mint_unconfirmed", "Mint authority check could not be confirmed.", "accuracy")
         if (unconfirmed("freeze authority")) flags += Flag("info", "freeze_unconfirmed", "Freeze authority check could not be confirmed.", "accuracy")
-        val incomplete = pandora == "INSUFFICIENT EVIDENCE"
+        val incomplete = pandora == "INSUFFICIENT EVIDENCE" || pandora == "VERIFYING"
         val reason = when {
-            incomplete -> (gaps.ifEmpty { listOf("Age and liquidity were not returned by any free source.") }).joinToString(" ")
+            pandora == "VERIFYING" -> "Safety checks are still verifying."
+            gate == GateVerdict.ISSUER -> flags.filter { it.code == "mint_authority" || it.code == "freeze_authority" }
+                .joinToString(" ") { it.text }
+                .ifBlank { "$issuer can mint and freeze this stablecoin by design." }
+            incomplete -> (gaps.ifEmpty { listOf("Confirmed liquidity, price, supply, and authorities are required before a verdict.") }).joinToString(" ")
             else -> flags.filter { it.level == "red" || it.level == "amber" }
                 .joinToString(" ") { it.text }
                 .ifBlank { "No red flags found on the data available. No red flags does not mean safe." }
@@ -154,7 +155,11 @@ class PandoraEngine(
             kind = kind,
             subject = mint,
             gate = gate,
-            headline = VerdictMapper.headline(gate, incomplete),
+            headline = when {
+                pandora == "VERIFYING" -> "CHECKING"
+                gate == GateVerdict.ISSUER -> "ISSUER-CONTROLLED STABLECOIN"
+                else -> VerdictMapper.headline(gate, incomplete)
+            },
             pandoraVerdict = pandora,
             reason = reason,
             nextStep = VerdictMapper.nextStep(gate, kind),
@@ -162,7 +167,7 @@ class PandoraEngine(
             vitals = vitals,
             engine = engine,
             gaps = gaps,
-            checksComplete = vitals.pendingFields.isEmpty(),
+            checksComplete = vitals.pendingFields.isEmpty() && gatingConfirmed,
         )
     }
 
@@ -290,6 +295,7 @@ class PandoraEngine(
             value == null -> "unconfirmed"
             check == null -> "unconfirmed"
             check.status == "confirmed" -> "confirmed"
+            check.status == "feed" -> "market_feed"
             else -> "unconfirmed"
         }
         return JSONObject()
@@ -299,7 +305,7 @@ class PandoraEngine(
     }
 
     private fun worst(results: List<ScanResult>): ScanResult {
-        val rank = mapOf(GateVerdict.BLOCK to 4, GateVerdict.HOLD to 3, GateVerdict.INCOMPLETE to 2, GateVerdict.PASS to 1)
+        val rank = mapOf(GateVerdict.BLOCK to 5, GateVerdict.HOLD to 4, GateVerdict.INCOMPLETE to 3, GateVerdict.ISSUER to 2, GateVerdict.PASS to 1)
         return results.maxBy { rank[it.gate] ?: 0 }
     }
 

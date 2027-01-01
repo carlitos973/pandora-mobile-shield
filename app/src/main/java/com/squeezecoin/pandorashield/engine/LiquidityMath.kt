@@ -41,6 +41,13 @@ object LiquidityMath {
     const val USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
     const val PYUSD = "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo"
     val ISSUER_STABLECOINS = setOf(USDC, USDT, PYUSD)
+
+    fun issuerName(mint: String): String? = when (mint) {
+        USDC -> "Circle"
+        USDT -> "Tether"
+        PYUSD -> "Paxos"
+        else -> null
+    }
     const val STABLECOIN_TOP10 = "Not applicable · issuer stablecoin"
     val QUOTE_SYMBOLS = setOf("SOL", "WSOL", "USDC", "USDT")
 

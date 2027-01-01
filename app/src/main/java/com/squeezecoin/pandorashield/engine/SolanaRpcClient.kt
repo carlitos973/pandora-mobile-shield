@@ -1,5 +1,6 @@
 package com.squeezecoin.pandorashield.engine
 
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -64,13 +65,19 @@ class SolanaRpcClient(
             ?.optJSONObject("parsed")
             ?.optJSONObject("info")
             ?: return MintAccount(false, body.json?.optJSONObject("error")?.optString("message") ?: "Mint account not found")
-        return MintAccount(
+        val account = MintAccount(
             ok = true,
             mintAuthority = authority(info, "mintAuthority"),
             freezeAuthority = authority(info, "freezeAuthority"),
             supply = info.optString("supply").ifBlank { null },
             decimals = info.optInt("decimals").takeIf { info.has("decimals") },
         )
+        val raw = account.supply
+        if (raw != null) {
+            val ui = account.decimals?.let { raw.toDoubleOrNull()?.div(Math.pow(10.0, it.toDouble())) }
+            decimalsCache[mint] = SupplyDetail(raw, ui, account.decimals)
+        }
+        return account
     }
 
     suspend fun supply(mint: String): Pair<String?, String?> {
@@ -79,17 +86,19 @@ class SolanaRpcClient(
     }
 
     suspend fun supplyDetail(mint: String): SupplyDetail {
-        val body = rpc("getTokenSupply", JSONArray().put(mint))
-        if (!body.ok) return SupplyDetail(error = body.error)
-        val value = body.json?.optJSONObject("result")?.optJSONObject("value")
-            ?: return SupplyDetail(error = body.json?.optJSONObject("error")?.optString("message") ?: "No token supply")
-        val ui = value.optString("uiAmountString").toDoubleOrNull()
-            ?: value.optDouble("uiAmount").takeIf { !it.isNaN() }
-        return SupplyDetail(
-            rawAmount = value.optString("amount").ifBlank { null },
-            uiAmount = ui,
-            decimals = value.optInt("decimals").takeIf { value.has("decimals") },
-        )
+        decimalsCache[mint]?.let { cached ->
+            if (cached.rawAmount != null) return cached
+        }
+        val account = mintAccount(mint)
+        if (!account.ok || account.supply == null) {
+            return SupplyDetail(error = account.error ?: "Mint account supply unavailable")
+        }
+        val ui = account.decimals?.let { decimals ->
+            account.supply.toDoubleOrNull()?.div(Math.pow(10.0, decimals.toDouble()))
+        }
+        val detail = SupplyDetail(account.supply, ui, account.decimals)
+        decimalsCache[mint] = detail
+        return detail
     }
 
     /**
@@ -248,7 +257,10 @@ class SolanaRpcClient(
     }
 
     suspend fun holderCountOnChain(mint: String): HolderCountLookup {
-        val mintInfo = rpc("getAccountInfo", JSONArray().put(mint).put(JSONObject().put("encoding", "base64")), retries = 2)
+        if (mint in MEGA_HOLDER_MINTS) {
+            return HolderCountLookup(error = "holder count needs an indexer; free RPC blocks getProgramAccounts for this token")
+        }
+        val mintInfo = rpc("getAccountInfo", JSONArray().put(mint).put(JSONObject().put("encoding", "base64")), retries = 1)
         val program = mintInfo.json?.optJSONObject("result")?.optJSONObject("value")?.optString("owner")
             ?: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         val filters = JSONArray()
@@ -267,11 +279,14 @@ class SolanaRpcClient(
             .put("params", JSONArray().put(program).put(cfg))
             .toString()
         var body = HttpResult(false, error = "no RPC endpoint", url = endpoints.first())
-        for (endpoint in endpoints.take(3)) {
+        for (endpoint in rotatedEndpoints().take(2)) {
             body = HttpJson.postCapped(endpoint, payload, maxBytes = 12_000_000, retries = 1)
             if (body.ok && body.json?.has("error") != true) break
-            val rpcErr = body.json?.optJSONObject("error")?.optString("message")
-            if (rpcErr != null) body = body.copy(ok = false, error = "RPC getProgramAccounts at $endpoint: $rpcErr")
+            val rpcErr = body.json?.optJSONObject("error")?.optString("message").orEmpty()
+            if (rpcErr.isNotBlank()) body = body.copy(ok = false, error = "RPC getProgramAccounts at $endpoint: $rpcErr")
+            if (body.status == 403 || body.status == 413 || rpcErr.contains("blocked", true) || rpcErr.contains("too many", true)) {
+                return HolderCountLookup(error = "holder count needs an indexer; free RPC blocks getProgramAccounts for this token")
+            }
         }
         if (!body.ok) {
             return HolderCountLookup(error = "holder count needs an indexer; free RPC blocks getProgramAccounts for this token")
@@ -289,7 +304,7 @@ class SolanaRpcClient(
             }
         }
         amounts.sortDescending()
-        val supplyRaw = supplyDetail(mint).rawAmount?.toDoubleOrNull()
+        val supplyRaw = decimalsCache[mint]?.rawAmount?.toDoubleOrNull() ?: supplyDetail(mint).rawAmount?.toDoubleOrNull()
         val top10 = if (supplyRaw != null && supplyRaw > 0.0 && amounts.isNotEmpty()) {
             amounts.take(10).sum().toDouble() / supplyRaw * 100.0
         } else null
@@ -569,7 +584,17 @@ class SolanaRpcClient(
         "https://api.mainnet.solana.com",
     )
 
-    @Volatile private var preferredEndpoint: String? = null
+    private val decimalsCache = java.util.concurrent.ConcurrentHashMap<String, SupplyDetail>()
+    private val rpcSlots = kotlinx.coroutines.sync.Semaphore(
+        rpcConcurrency(),
+    )
+    private val rotate = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private fun rotatedEndpoints(): List<String> {
+        if (endpoints.isEmpty()) return endpoints
+        val start = Math.floorMod(rotate.getAndIncrement(), endpoints.size)
+        return endpoints.drop(start) + endpoints.take(start)
+    }
 
     private suspend fun rpcOn(urls: List<String>, method: String, params: JSONArray): HttpResult {
         var last = HttpResult(false, error = "no RPC endpoint", url = urls.first())
@@ -580,28 +605,26 @@ class SolanaRpcClient(
                 .put("method", method)
                 .put("params", params)
                 .toString()
-            last = HttpJson.post(endpoint, payload, retries = 1)
+            last = rpcSlots.withPermit { HttpJson.post(endpoint, payload, retries = 1) }
             if (last.ok && last.json?.has("error") != true) return last
             val rpcErr = last.json?.optJSONObject("error")?.optString("message")
             if (rpcErr != null) last = last.copy(ok = false, error = "RPC $method at $endpoint: $rpcErr")
-            backoff(last.status)
         }
         return last
     }
 
     private suspend fun rpc(method: String, params: JSONArray, retries: Int = 1): HttpResult {
         var last = HttpResult(false, error = "no RPC endpoint", url = endpoints.first())
-        val ordered = preferredEndpoint?.let { pref -> listOf(pref) + endpoints.filter { it != pref } } ?: endpoints
-        for (endpoint in ordered.take(3)) {
+        val ordered = rotatedEndpoints()
+        for (endpoint in ordered) {
             val payload = JSONObject()
                 .put("jsonrpc", "2.0")
                 .put("id", 1)
                 .put("method", method)
                 .put("params", params)
                 .toString()
-            last = HttpJson.post(endpoint, payload, retries = retries.coerceAtMost(1))
+            last = rpcSlots.withPermit { HttpJson.post(endpoint, payload, retries = 1) }
             if (last.ok && last.json?.has("error") != true) {
-                preferredEndpoint = endpoint
                 return last
             }
             val rpcErr = last.json?.optJSONObject("error")?.optString("message")
@@ -611,6 +634,22 @@ class SolanaRpcClient(
             }
         }
         return last
+    }
+
+    companion object {
+        fun rpcConcurrency(): Int = System.getProperty("pandora.rpc.concurrency")?.toIntOrNull() ?: 3
+        val MEGA_HOLDER_MINTS = setOf(
+            "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+            "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+            "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+            "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+            "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+            "So11111111111111111111111111111111111111112",
+            "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+            "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL",
+            "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3",
+        )
     }
 
     private fun authority(info: JSONObject, key: String): String {

@@ -39,12 +39,20 @@ class VerdictCautionTest {
             mintAuthority = "no",
             freezeAuthority = "no",
             developerHoldingPct = 3.2,
+            priceUsd = 1.0,
+            supply = "1000",
+            fdvUsd = 1000.0,
+            top10Pct = 12.0,
             checks = listOf(
                 VitalCheck("liquidity", "confirmed", "ok", "DexScreener", "ok", "GeckoTerminal", "ok", "confirmed"),
                 VitalCheck("holders", "confirmed", "ok", "GeckoTerminal", "ok", "RugCheck", "ok", "confirmed"),
                 VitalCheck("age hours", "confirmed", "ok", "GeckoTerminal", "ok", "DexScreener", "ok", "confirmed"),
                 VitalCheck("mint authority", "confirmed", "no", "Solana RPC", "no", note = "on-chain"),
                 VitalCheck("freeze authority", "confirmed", "no", "Solana RPC", "no", note = "on-chain"),
+                VitalCheck("price", "confirmed", "1", "Jupiter", "1", note = "on-chain"),
+                VitalCheck("supply", "confirmed", "1000", "Solana RPC", "1000", note = "on-chain"),
+                VitalCheck("fdv", "confirmed", "1000", "RPC + Pool", "1000", note = "on-chain"),
+                VitalCheck("top10", "confirmed", "12", "Solana RPC", "12", note = "on-chain"),
             ),
         )
         val engine = PandoraEngine({ emptyList() }, { emptyList() }, vitalsClient = MockVitalsClient(mapOf(vitals.mint to vitals)))

@@ -13,6 +13,7 @@ data class DexSnapshot(
     val mainPoolLiquidityUsd: Double? = null,
     val bondingCurveUsd: Double? = null,
     val volumeH24Usd: Double? = null,
+    val mainPairVolumeH24Usd: Double? = null,
     val firstPoolAgeHours: Double? = null,
     val poolCount: Int? = null,
     val totalPoolCount: Int? = null,
@@ -27,6 +28,8 @@ class DexScreenerClient(
         if (!res.ok || res.json == null) return DexSnapshot(false, res.error ?: "DexScreener unavailable")
         val pairs = res.json.optJSONArray("pairs") ?: return DexSnapshot(false, "DexScreener returned no pairs")
         var vol = 0.0
+        var mainPairVol: Double? = null
+        var mainPairLiq = -1.0
         var oldestMs: Long? = null
         var price: Double? = null
         var fdv: Double? = null
@@ -56,7 +59,12 @@ class DexScreenerClient(
                 address = p.optString("pairAddress").ifBlank { null },
                 tradesH24 = p.optJSONObject("txns")?.optJSONObject("h24")?.let { it.optInt("buys") + it.optInt("sells") },
             )
-            p.optJSONObject("volume")?.optDouble("h24")?.takeIf { !it.isNaN() }?.let { vol += it }
+            val pairVol = p.optJSONObject("volume")?.optDouble("h24")?.takeIf { !it.isNaN() }
+            pairVol?.let { vol += it }
+            if (pairVol != null && (liqUsd ?: 0.0) >= mainPairLiq) {
+                mainPairLiq = liqUsd ?: 0.0
+                mainPairVol = pairVol
+            }
             val created = p.optLong("pairCreatedAt").takeIf { it > 0 }
             if (created != null) oldestMs = if (oldestMs == null) created else minOf(oldestMs, created)
             if (price == null) price = p.optString("priceUsd").toDoubleOrNull()
@@ -82,6 +90,7 @@ class DexScreenerClient(
             mainPoolLiquidityUsd = liq.mainPoolUsd,
             bondingCurveUsd = liq.bondingCurveUsd,
             volumeH24Usd = vol.takeIf { it > 0 },
+            mainPairVolumeH24Usd = mainPairVol?.takeIf { it > 0 },
             firstPoolAgeHours = ageH,
             poolCount = liq.activePools,
             totalPoolCount = liq.totalPools,

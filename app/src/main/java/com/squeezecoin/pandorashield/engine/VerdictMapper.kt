@@ -15,8 +15,10 @@ object VerdictMapper {
             "NO RED FLAGS", "NO RED FLAGS FOUND", "NO_RED_FLAGS", "CLEAN", "PASS", "LEGITIMATE",
             -> GateVerdict.PASS
             "INCOMPLETE", "NOT ENOUGH DATA", "INSUFFICIENT EVIDENCE",
-            "INSUFFICIENT_EVIDENCE", "UNCLEAR",
+            "INSUFFICIENT_EVIDENCE", "UNCLEAR", "VERIFYING",
             -> GateVerdict.INCOMPLETE
+            "ISSUER-CONTROLLED STABLECOIN", "ISSUER CONTROLLED STABLECOIN",
+            -> GateVerdict.ISSUER
             "CAUTION", "WATCH", "HOLD",
             -> GateVerdict.HOLD
             else -> GateVerdict.HOLD
@@ -27,6 +29,7 @@ object VerdictMapper {
         gate == GateVerdict.INCOMPLETE || (incomplete && gate != GateVerdict.BLOCK) -> "INSUFFICIENT EVIDENCE"
         gate == GateVerdict.BLOCK -> "HIGH RISK"
         gate == GateVerdict.HOLD -> "WATCH"
+        gate == GateVerdict.ISSUER -> "ISSUER-CONTROLLED STABLECOIN"
         else -> "CLEAN"
     }
 
@@ -34,6 +37,7 @@ object VerdictMapper {
         gate == GateVerdict.INCOMPLETE || (incomplete && gate != GateVerdict.BLOCK) -> "NOT ENOUGH DATA"
         gate == GateVerdict.BLOCK -> "HIGH RISK"
         gate == GateVerdict.HOLD -> "CAUTION"
+        gate == GateVerdict.ISSUER -> "ISSUER-CONTROLLED STABLECOIN"
         else -> "NO RED FLAGS FOUND"
     }
 
@@ -50,6 +54,8 @@ object VerdictMapper {
         }
         GateVerdict.PASS ->
             "No red flags found on the checks that ran. That is not a safety guarantee."
+        GateVerdict.ISSUER ->
+            "This is an issuer-controlled stablecoin. The issuer can mint and freeze by design."
     }
 
     fun tokenLevel(flags: List<Flag>, coreMissing: Int): Pair<String, GateVerdict> {

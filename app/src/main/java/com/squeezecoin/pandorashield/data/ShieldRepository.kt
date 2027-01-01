@@ -96,9 +96,15 @@ class ShieldRepository(private val context: Context) {
                 onUpdate(partial)
             }
         }
-        val row = stored ?: store(finalResult, eng, sourceKindFor(kind)).also { bump(kind) }
-        if (stored != null) bump(kind)
-        finalResult.copy(receiptId = row.receiptId, receiptHash = row.hash, receiptJson = row.json, checksComplete = true) to row
+        val row = stored ?: store(finalResult, eng, sourceKindFor(kind))
+        bump(kind)
+        val complete = finalResult.checksComplete && stored != null
+        finalResult.copy(
+            receiptId = if (complete) row.receiptId else null,
+            receiptHash = if (complete) row.hash else null,
+            receiptJson = if (complete) row.json else null,
+            checksComplete = complete,
+        ) to row
     }
 
     suspend fun scanAndStore(
