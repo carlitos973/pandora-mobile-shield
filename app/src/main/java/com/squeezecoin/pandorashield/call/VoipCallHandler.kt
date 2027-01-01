@@ -119,7 +119,13 @@ object VoipCallHandler {
             kind = ScanKind.CALL,
             subject = subject,
             gate = gate,
-            headline = if (gate.name == "PASS") "VoIP call noted" else "VoIP call warning",
+            headline = if (notice.packageName == "com.discord" && friend.trusted) {
+                "Trusted · Discord friend · $alertName"
+            } else if (gate.name == "PASS") {
+                "VoIP call noted"
+            } else {
+                "VoIP call warning"
+            },
             pandoraVerdict = VerdictMapper.pandoraFromGate(gate),
             reason = reason,
             nextStep = "Pandora cannot answer or block this app call. Decide before you pick up.",
@@ -147,7 +153,12 @@ object VoipCallHandler {
             "PandoraVoip",
             "decision pkg=${notice.packageName} callerType=${callerType(notice)} caller=${notice.caller} decision=$decisionLabel match=$matchReason alert=${session.alertId} missed=${notice.missed}",
         )
-        postAlert(context, notice, alertName, inContacts && gate.name != "BLOCK", receipt?.receiptId, session.alertId)
+        val quietDiscordFriend = notice.packageName == "com.discord" && friend.trusted && notice.isDm
+        if (quietDiscordFriend) {
+            android.util.Log.i("PandoraVoip", "quiet discord friend pkg=${notice.packageName} caller=$alertName missed=${notice.missed}")
+        } else {
+            postAlert(context, notice, alertName, inContacts && gate.name != "BLOCK", receipt?.receiptId, session.alertId)
+        }
     }
 
     private fun postAlert(

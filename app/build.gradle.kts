@@ -13,8 +13,8 @@ android {
         applicationId = "com.squeezecoin.pandorashield"
         minSdk = 29
         targetSdk = 36
-        versionCode = 12
-        versionName = "4l"
+        versionCode = 13
+        versionName = "4m"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }

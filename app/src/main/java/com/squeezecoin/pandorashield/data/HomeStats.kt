@@ -110,7 +110,10 @@ object HomeStats {
         return if (row.gate == "PASS") "Trusted" else "Not trusted"
     }
 
-    fun callWho(row: ReceiptEntity): String = row.subject.ifBlank { "Unknown" }
+    fun callWho(row: ReceiptEntity): String {
+        if (row.headline.startsWith("Trusted · Discord friend")) return row.headline
+        return row.subject.ifBlank { "Unknown" }
+    }
 
     fun callBadge(row: ReceiptEntity): String =
         if (row.sourceKind == "VOIP_CALL") "VOIP-NOTIFY · WARN ONLY" else "TELECOM · CAN BLOCK"

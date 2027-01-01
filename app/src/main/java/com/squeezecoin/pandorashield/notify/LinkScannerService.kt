@@ -58,12 +58,15 @@ class LinkScannerService : NotificationListenerService() {
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
         val titleBig = extras?.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
         val body = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-        val text = buildString {
-            extras?.getCharSequence(Notification.EXTRA_TEXT)?.let { append(it).append('\n') }
-            extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.let { append(it).append('\n') }
-            extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.let { append(it).append('\n') }
-            extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { append(it).append('\n') }
-        }
+        val messaging = messagingTexts(extras)
+        val text = NotificationScanText.collect(
+            title = null,
+            text = body,
+            bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+            subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
+            textLines = extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() }.orEmpty(),
+            messagingTexts = messaging,
+        )
         val textHash = NotificationDedupe.textHash(title, text)
         val dedupe = NotificationDedupe.key(pkg, sbn.tag, sbn.id, textHash)
         val template = extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
