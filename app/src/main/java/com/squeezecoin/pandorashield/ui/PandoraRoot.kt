@@ -296,7 +296,17 @@ fun VerdictCard(result: ScanResult) {
                     v.circulatingNote?.let { Text(it, color = Mute, fontSize = 12.sp) }
                     if (v.fromCache) Text("Showing cached vitals because live sources failed.", color = HoldAmber, fontSize = 12.sp)
                     v.sources.forEach { s ->
-                        Text("${s.name}: ${if (s.ok) "ok" else s.detail}", color = if (s.ok) PassGreen else HoldAmber, fontSize = 12.sp)
+                        val covered = v.priceUsd != null || v.liquidityUsd != null || v.mintAuthority != null
+                        val muted = !s.ok && covered && (s.detail.contains("429") || s.detail.contains("rate", true))
+                        Text(
+                            sourceLogLine(s.name, s.ok, s.detail, covered),
+                            color = when {
+                                s.ok -> PassGreen
+                                muted -> Mute
+                                else -> HoldAmber
+                            },
+                            fontSize = 12.sp,
+                        )
                     }
                 }
                 result.tx?.let { tx ->
@@ -307,7 +317,14 @@ fun VerdictCard(result: ScanResult) {
                 }
                 Text(result.reason, color = Cream)
                 result.flags.forEach { Text("• ${it.text}", color = Cream, fontSize = 13.sp) }
-                result.gaps.forEach { Text(it, color = HoldAmber, fontSize = 12.sp) }
+                result.gaps.forEach { gap ->
+                    val rateLimited = gap.contains("429")
+                    Text(
+                        if (rateLimited) gap.substringBefore(":") + ": rate-limited, skipped" else gap,
+                        color = if (rateLimited) Mute else HoldAmber,
+                        fontSize = 12.sp,
+                    )
+                }
                 Text(result.nextStep, color = Mute, fontSize = 13.sp)
             }
         }
@@ -547,20 +564,25 @@ private fun top10Vital(v: com.squeezecoin.pandorashield.engine.TokenVitals): Vit
 
 private fun holderVital(v: com.squeezecoin.pandorashield.engine.TokenVitals): VitalCell {
     if ("holders" in v.pendingFields) {
-        return VitalCell("Holders", v.holdersCount?.toString() ?: "verifying…", "caution", "verifying…")
+        return VitalCell("Holders", "verifying…", "caution", "verifying…")
     }
     val check = v.checks.firstOrNull { it.field == "holders" }
-    val value = v.holdersCount?.toString()
-    if (check?.status == "confirmed" && value != null) {
-        return VitalCell("Holders", value, if (v.holdersCount < 100) "amber" else "ok", "Verified · Solana RPC")
+    val count = v.holdersCount
+    if (check?.status == "confirmed" && count != null) {
+        return VitalCell("Holders", compactHolders(count).removePrefix("~"), if (count < 100) "amber" else "ok", "Verified · Solana RPC")
     }
-    if (value == null) return VitalCell("Holders", "Unconfirmed", "caution")
-    val both = listOfNotNull(
-        check?.valueA?.takeIf { it != "unavailable" }?.let { "${check.sourceA} $it" },
-        check?.valueB?.takeIf { it != "unavailable" }?.let { "${check.sourceB} $it" },
-    ).joinToString(" · ")
-    val reason = check?.note ?: "holder count needs an indexer; free RPC blocks getProgramAccounts for this token"
-    return VitalCell("Holders", "$value Unconfirmed, ${both.ifBlank { reason }}", "caution", reason)
+    val feed = listOfNotNull(
+        check?.sourceA?.takeIf { check.valueA != "unavailable" && !check.sourceA.contains("Solana RPC") },
+        check?.sourceB?.takeIf { check.valueB != "unavailable" },
+    ).firstOrNull()
+    val badge = if (feed != null) "Feed only · $feed" else "Feed only"
+    return VitalCell(
+        "Holders",
+        count?.let { compactHolders(it) } ?: "—",
+        "caution",
+        badge,
+        "Exact count needs an indexer",
+    )
 }
 
 @Composable

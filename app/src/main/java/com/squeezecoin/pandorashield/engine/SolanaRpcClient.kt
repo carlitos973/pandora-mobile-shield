@@ -55,6 +55,37 @@ class SolanaRpcClient(
         "https://solana.drpc.org",
     ),
 ) {
+    data class TokenProfile(val name: String?, val symbol: String?, val imageUrl: String?)
+
+    suspend fun tokenProfile(mint: String): TokenProfile {
+        val address = SolanaPda.metadata(mint) ?: return TokenProfile(null, null, null)
+        val raw = accountBytes(address) ?: return TokenProfile(null, null, null)
+        val parsed = parseMetadata(raw)
+        val image = parsed.third?.let { uri ->
+            val body = HttpJson.get(uri, retries = 1)
+            body.json?.optString("image")?.takeIf { it.startsWith("http") }
+        }
+        return TokenProfile(parsed.first, parsed.second, image)
+    }
+
+    private fun parseMetadata(raw: ByteArray): Triple<String?, String?, String?> {
+        if (raw.size < 69) return Triple(null, null, null)
+        var offset = 1 + 32 + 32
+        fun readString(): String? {
+            if (offset + 4 > raw.size) return null
+            val len = (raw[offset].toInt() and 0xff) or
+                ((raw[offset + 1].toInt() and 0xff) shl 8) or
+                ((raw[offset + 2].toInt() and 0xff) shl 16) or
+                ((raw[offset + 3].toInt() and 0xff) shl 24)
+            offset += 4
+            if (len <= 0 || offset + len > raw.size) return null
+            val text = raw.copyOfRange(offset, offset + len).toString(Charsets.UTF_8).trim { it <= ' ' || it == '\u0000' }
+            offset += len
+            return text.ifBlank { null }
+        }
+        return Triple(readString(), readString(), readString())
+    }
+
     suspend fun mintAccount(mint: String): MintAccount {
         val body = rpc("getAccountInfo", JSONArray().put(mint).put(JSONObject().put("encoding", "jsonParsed")))
         if (!body.ok) return MintAccount(false, body.error)

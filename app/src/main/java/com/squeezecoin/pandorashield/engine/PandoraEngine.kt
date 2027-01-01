@@ -260,7 +260,11 @@ class PandoraEngine(
                     .put("top10_pct", vitalRecord(v, "top10", v.top10Pct))
                     .put("circulating_note", v.circulatingNote)
                     .put("developer_holding_pct", vitalRecord(v, "developer holding", v.developerHoldingPct))
-                    .put("source", v.source),
+                    .put("source", v.source)
+                    .put(
+                        "sources",
+                        JSONArray(v.sources.map { JSONObject().put("name", it.name).put("ok", it.ok).put("detail", it.detail) }),
+                    ),
             )
         }
         if (result.gaps.isNotEmpty()) obj.put("gaps", JSONArray(result.gaps))

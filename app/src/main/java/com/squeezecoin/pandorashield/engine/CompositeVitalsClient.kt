@@ -25,6 +25,20 @@ class CompositeVitalsClient(
     override suspend fun fetch(mint: String): TokenVitals = fetchInternal(mint, settleSlow = true)
 
     override suspend fun fetchProgressive(mint: String, onUpdate: suspend (TokenVitals) -> Unit): TokenVitals {
+        val profile = rpc.tokenProfile(mint)
+        onUpdate(
+            TokenVitals(
+                mint = mint,
+                name = profile.name,
+                symbol = profile.symbol,
+                imageUrl = profile.imageUrl,
+                source = name,
+                pendingFields = setOf(
+                    "liquidity", "main pool", "age hours", "price", "fdv", "market cap", "supply",
+                    "holders", "top10", "mint authority", "freeze authority",
+                ),
+            ),
+        )
         val first = fetchInternal(mint, settleSlow = false)
         onUpdate(first)
         if (first.pendingFields.isEmpty()) return first

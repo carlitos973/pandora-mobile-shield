@@ -33,11 +33,17 @@ class GeckoTerminalClient(
     private val baseUrl: String = "https://api.geckoterminal.com/api/v2",
 ) {
     suspend fun fetch(mint: String): GeckoSnapshot {
-        val token = HttpJson.get("$baseUrl/networks/solana/tokens/$mint")
-        val info = HttpJson.get("$baseUrl/networks/solana/tokens/$mint/info")
-        val pools = HttpJson.get("$baseUrl/networks/solana/tokens/$mint/pools")
+        FeedBackoff.cached(mint)?.let { return it }
+        if (FeedBackoff.rateLimited(mint)) {
+            return GeckoSnapshot(false, "HTTP 429 from GeckoTerminal")
+        }
+        val token = HttpJson.get("$baseUrl/networks/solana/tokens/$mint", retries = 1)
+        val info = HttpJson.get("$baseUrl/networks/solana/tokens/$mint/info", retries = 1)
+        val pools = HttpJson.get("$baseUrl/networks/solana/tokens/$mint/pools", retries = 1)
         if (!token.ok && !info.ok && !pools.ok) {
-            return GeckoSnapshot(false, listOfNotNull(token.error, info.error, pools.error).joinToString("; "))
+            val failed = GeckoSnapshot(false, listOfNotNull(token.error, info.error, pools.error).joinToString("; "))
+            FeedBackoff.remember(mint, failed)
+            return failed
         }
         val ta = token.json?.optJSONObject("data")?.optJSONObject("attributes")
         val ia = info.json?.optJSONObject("data")?.optJSONObject("attributes")
@@ -79,7 +85,7 @@ class GeckoTerminalClient(
             if (!info.ok) "info: ${info.error}" else null,
             if (!pools.ok) "pools: ${pools.error}" else null,
         )
-        return GeckoSnapshot(
+        val snapshot = GeckoSnapshot(
             ok = ta != null || ia != null || parsedPools.isNotEmpty(),
             error = errors.takeIf { it.isNotEmpty() }?.joinToString("; "),
             name = text(ta, "name") ?: text(ia, "name"),
@@ -103,6 +109,8 @@ class GeckoTerminalClient(
             isHoneypot = text(ia, "is_honeypot"),
             developerHoldingPct = ia?.optString("developer_holding_percentage")?.toDoubleOrNull(),
         )
+        FeedBackoff.remember(mint, snapshot)
+        return snapshot
     }
 
     private fun text(obj: JSONObject?, key: String): String? {
