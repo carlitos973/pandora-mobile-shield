@@ -55,7 +55,7 @@ data class SiteReport(
         append(headline())
         append(" · final ")
         append(finalUrl)
-        checks.forEach { check ->
+        checks.sortedBy { if (it.name == "lookalike") 0 else 1 }.forEach { check ->
             append(" · ")
             append(check.name)
             append(": ")
@@ -112,7 +112,7 @@ class SiteVerdictEngine(
         val cached = cache[host]
         if (cached != null && nowMs() - cached.first < CACHE_MS) return cached.second.copy(url = url)
 
-        val copycat = SiteAllowlist.lookalikeOf(host)
+        val copycat = lookalikeBrand(url, host)
         if (copycat != null && !lookup.feedsReady()) {
             val report = copycatReport(url, host, copycat, listed = null)
             com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "verdict host=$host result=${report.headline()} reason=${report.why}")
@@ -129,7 +129,9 @@ class SiteVerdictEngine(
                             throw cancel
                         } catch (error: Exception) {
                             com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "verify failed host=$host ${error.javaClass.simpleName}: ${error.message}")
-                            unverified(url, host, "Not verified yet")
+                            val brand = lookalikeBrand(url, host)
+                            if (brand != null) copycatReport(url, host, brand, listed = null)
+                            else unverified(url, host, "Not verified yet")
                         }
                     }
                     if (report.label != SiteLabel.NOT_VERIFIED) cache[host] = nowMs() to report
@@ -151,7 +153,7 @@ class SiteVerdictEngine(
 
     private suspend fun judge(startUrl: String, startHost: String): SiteReport = coroutineScope {
         networkCalls += 1
-        val copycat = SiteAllowlist.lookalikeOf(startHost)
+        val copycat = lookalikeBrand(startUrl, startHost)
         val partial = PartialChecks()
         try {
             withTimeout(verdictTimeoutMs) {
@@ -193,17 +195,17 @@ class SiteVerdictEngine(
         val tls = partial.tls ?: TlsAnswer(null, null, true, "TLS timeout")
         val lists = partial.lists ?: ListAnswer(null, false, "feeds loading")
         val safe = partial.safe ?: SafeBrowsingAnswer(false, "Safe Browsing timeout")
-        val lookalikeOf = copycat ?: SiteAllowlist.lookalikeOf(host)
+        val lookalikeOf = copycat ?: lookalikeBrand(finalUrl, host) ?: lookalikeBrand(startUrl, startHost)
         val shortener = isShortenerLink(startUrl)
         val telegramLogin = isTelegramLogin(startUrl)
         val checks = mutableListOf(
+            SiteCheck("lookalike", lookalikeOf == null, lookalikeOf?.let { "Copycat of $it" } ?: "no lookalike"),
             SiteCheck("redirects", !redirects.failed, redirects.detail),
             SiteCheck("DNS", dns.resolved && !dns.nxdomain, dns.detail),
             SiteCheck("domain age", !rdap.failed && rdap.ageDays != null, rdap.detail),
             SiteCheck("cert", !tls.failed, tls.detail),
             SiteCheck("lists", lists.checked && lists.hit == null, lists.detail),
             SiteCheck("Safe Browsing", safe.skipped || !safe.hit, safe.detail),
-            SiteCheck("lookalike", lookalikeOf == null, lookalikeOf?.let { "Copycat of $it" } ?: "no lookalike"),
         )
         if (shortener) checks += SiteCheck("shortener", false, "shortened/redirect link")
         val networkAllFailed = dns.failed && redirects.failed && rdap.failed && tls.failed
@@ -215,14 +217,14 @@ class SiteVerdictEngine(
         // Branch order for judge():
         // 1. scam-list or Safe Browsing hit -> SCAM_BLOCKED
         // 2. lookalike and domain younger than 30 days -> SCAM_BLOCKED
-        // 3. lookalike, young domain, bad redirect, or NXDOMAIN -> SUSPICIOUS
+        // 3. lookalike, including RDAP failure, young domain, bad redirect, or NXDOMAIN -> SUSPICIOUS
         // 4. scam lists not checked -> NOT_VERIFIED
         // 5. official Telegram login URL -> LEGIT
         // 6. Pandora allowlist -> LEGIT
         // 7. domain older than 1 year, DNS resolved, clean redirect -> LEGIT
         // 8. some checks completed but Legit rules did not pass -> SUSPICIOUS
         // 9. otherwise, including every network check failed -> NOT_VERIFIED
-        val label = when {
+        val judged = when {
             listHit -> SiteLabel.SCAM_BLOCKED
             lookalikeOf != null && young -> SiteLabel.SCAM_BLOCKED
             lookalikeOf != null || young || badRedirect || dns.nxdomain -> SiteLabel.SUSPICIOUS
@@ -233,6 +235,7 @@ class SiteVerdictEngine(
             !networkAllFailed -> SiteLabel.SUSPICIOUS
             else -> SiteLabel.NOT_VERIFIED
         }
+        val label = if (lookalikeOf != null && judged == SiteLabel.NOT_VERIFIED) SiteLabel.SUSPICIOUS else judged
         val why = whyLine(label, rdap, lists, dns, tls, lookalikeOf, allowlisted, shortener, telegramLogin)
         SiteReport(startUrl, finalUrl, host, label, checks, redirects.chain.ifEmpty { listOf(startUrl) }, why)
     }
@@ -271,10 +274,10 @@ class SiteVerdictEngine(
         telegramLogin: Boolean,
     ): String {
         val parts = mutableListOf<String>()
+        if (lookalikeOf != null) parts += "Copycat of $lookalikeOf"
         if (allowlisted && label == SiteLabel.LEGIT) parts += "Allowlisted (Pandora safe list)"
         if (telegramLogin) parts += "Official Telegram login URL"
         if (shortener) parts += "shortened/redirect link"
-        if (lookalikeOf != null) parts += "Copycat of $lookalikeOf"
         rdap.ageDays?.let { days ->
             parts += if (days >= 365) "Domain ${days / 365} yrs old" else "registered $days days ago"
         }
@@ -283,9 +286,16 @@ class SiteVerdictEngine(
         else parts += lists.detail
         if (dns.resolved) parts += "DNS ok" else parts += dns.detail
         if (tls.issuer != null) parts += "cert OK"
-        if (label == SiteLabel.NOT_VERIFIED) parts += "Not verified yet · retry queued"
+        if (label == SiteLabel.NOT_VERIFIED && lookalikeOf == null) parts += "Not verified yet · retry queued"
         if (parts.isEmpty()) parts += label.name
         return parts.joinToString(" · ")
+    }
+
+    private fun lookalikeBrand(url: String, host: String): String? {
+        SiteAllowlist.lookalikeOf(host)?.let { return it }
+        val fromUrl = Extractor.coalesceHost(url)
+        if (fromUrl.isNotBlank()) SiteAllowlist.lookalikeOf(fromUrl)?.let { return it }
+        return SiteAllowlist.lookalikeOf(Extractor.normalizeHost(host))
     }
 
     private suspend fun <T> timed(check: String, host: String, timeoutMs: Long, block: suspend () -> T): T? {

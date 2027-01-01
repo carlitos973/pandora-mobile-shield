@@ -147,11 +147,13 @@ object HomeStats {
         } else {
             row.reason
         }
-        return if (linkVerdict(row) == "Not verified yet" && !line.contains("retry queued")) {
+        val withRetry = if (linkVerdict(row) == "Not verified yet" && !line.contains("retry queued")) {
             "$line · Not verified yet · retry queued"
         } else {
             line
         }
+        val copycat = Regex("""Copycat of [^·]+""").find(row.reason)?.value?.trim()
+        return if (!copycat.isNullOrBlank() && !withRetry.contains(copycat)) "$copycat · $withRetry" else withRetry
     }
 
     fun notificationLinksFound(row: ReceiptEntity): String {

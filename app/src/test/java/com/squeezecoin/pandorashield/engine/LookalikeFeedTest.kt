@@ -23,6 +23,18 @@ class LookalikeFeedTest {
     }
 
     @Test
+    fun oginstagramWithFeedsReadyAndRdapFailedIsSuspiciousCopycat() = runBlocking<Unit> {
+        val report = SiteVerdictEngine(FeedsReadyRdapFailedLookup()).verify("https://oginstagram.com/reel/Dhp1CtDiSXF")
+        assertThat(report.label).isEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(report.headline()).isEqualTo("Suspicious")
+        assertThat(report.why).contains("Copycat of instagram.com")
+        assertThat(report.receiptText()).contains("Copycat of instagram.com")
+        assertThat(report.checks.any { it.name == "lookalike" && it.detail == "Copycat of instagram.com" }).isTrue()
+        assertThat(report.why).doesNotContain("Not verified yet")
+        assertThat(report.label).isNotEqualTo(SiteLabel.NOT_VERIFIED)
+    }
+
+    @Test
     fun listedLookalikeEscalatesToScamBlocked() = runBlocking<Unit> {
         val report = SiteVerdictEngine(ListedLookalikeLookup()).verify("https://oginstagram.com")
         assertThat(report.label).isEqualTo(SiteLabel.SCAM_BLOCKED)
@@ -115,6 +127,17 @@ private class HangingFeedLookup : SiteLookup {
     override suspend fun refreshFeeds() {
         delay(Long.MAX_VALUE)
     }
+}
+
+private class FeedsReadyRdapFailedLookup : SiteLookup {
+    override fun feedsReady(): Boolean = true
+    override suspend fun dns(host: String) = DnsAnswer(true, false, "resolved")
+    override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
+    override suspend fun rdap(host: String) = RdapAnswer(null, null, true, "RDAP failed")
+    override suspend fun tls(host: String) = TlsAnswer("CN=WE1,O=Google Trust Services", "2026", false, "issuer CN=WE1,O=Google Trust Services")
+    override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
+    override suspend fun safeBrowsing(url: String, apiKey: String?) =
+        SafeBrowsingAnswer(false, "Safe Browsing not configured", skipped = true)
 }
 
 private class ListedLookalikeLookup : SiteLookup {

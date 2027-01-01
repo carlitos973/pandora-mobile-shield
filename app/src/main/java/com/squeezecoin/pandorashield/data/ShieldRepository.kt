@@ -418,6 +418,19 @@ class ShieldRepository(private val context: Context) {
         plan.updates.forEach { db.receipts().insert(it) }
     }
 
+    suspend fun rejudgeUnverifiedLinks() = withContext(Dispatchers.IO) {
+        val rows = com.squeezecoin.pandorashield.engine.LinkReceiptRepair.pending(db.receipts().all())
+        rows.forEach { row ->
+            val url = row.subject
+            val link = com.squeezecoin.pandorashield.engine.LinkReceiptRepair.foundLink(url)
+            val sender = HomeStats.linkSender(row)
+            verifySiteLater(url) { report ->
+                val result = siteScanResult(report, link, sender)
+                replaceLinkScan(row.receiptId, result, row.packageName.orEmpty())
+            }
+        }
+    }
+
     suspend fun addAllowDomain(domain: String) {
         db.allow().insert(AllowDomain(domain = domain.trim().lowercase()))
     }
