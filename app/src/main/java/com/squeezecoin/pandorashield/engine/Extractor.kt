@@ -37,6 +37,8 @@ object Extractor {
         'і' to 'i', 'ї' to 'i', 'ј' to 'j', 'ѕ' to 's', 'һ' to 'h', 'ԁ' to 'd', 'ɡ' to 'g',
         'ο' to 'o', 'α' to 'a', 'ν' to 'v', 'ρ' to 'p', 'τ' to 't', 'υ' to 'u', 'χ' to 'x',
     )
+    private val DOT_HOST = Regex("""(?i)\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\s+dot\s+([a-z]{2,24})\b""")
+    private val DOT_STOP = setOf("the", "a", "an", "this", "that", "polka", "dot")
     private val SOLANA_RE = Regex("""\b[1-9A-HJ-NP-Za-km-z]{32,44}\b""")
     private val EVM_RE = Regex("""\b0x[a-fA-F0-9]{40}\b""")
     private val TRAILING = charArrayOf('.', ',', ';', ':', ')', ']', '}', '!', '?', '"', '\'')
@@ -69,7 +71,12 @@ object Extractor {
             .replace(Regex("""(?i)\s*\(\.\)\s*"""), ".")
             .replace(Regex("""(?i)\s*\[dot]\s*"""), ".")
             .replace(Regex("""(?i)\s*\(dot\)\s*"""), ".")
-            .replace(Regex("""(?i)\bdot\b"""), ".")
+            .replace(DOT_HOST) { match ->
+                val label = match.groupValues[1]
+                val tld = match.groupValues[2].lowercase()
+                if (label.lowercase() in DOT_STOP || !PublicSuffix.registrable("$label.$tld")) match.value
+                else "$label.$tld"
+            }
             .replace(Regex("""\s+\.\s+"""), ".")
         if (dotted != s) obfuscated = true
         s = dotted.replace(Regex("""\.{2,}"""), ".")

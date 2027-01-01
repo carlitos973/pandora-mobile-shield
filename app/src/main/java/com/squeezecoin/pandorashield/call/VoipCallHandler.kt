@@ -41,7 +41,12 @@ object VoipCallHandler {
         AlertPoster.postVoipWarning(context, notice.app, notice.caller.ifBlank { VoipCallParser.UNKNOWN_CALLER }, null, session.alertId)
     }
 
-    fun endRing(context: Context, packageName: String, key: String?) {
+    suspend fun endRing(context: Context, packageName: String, key: String?) {
+        val mutex = locks.getOrPut(packageName) { Mutex() }
+        mutex.withLock { endRingLocked(context, packageName, key) }
+    }
+
+    private fun endRingLocked(context: Context, packageName: String, key: String?) {
         val session = VoipRingSession.current(packageName) ?: return
         if (key != null && session.key != key && !key.startsWith(session.key)) {
             // A different notification from the same package ended; still close the live ring alert.

@@ -132,6 +132,17 @@ class LinkExtractTest {
         samples.forEach { sample ->
             assertThat(Extractor.links(sample)).isEmpty()
         }
+        listOf(
+            "connect the dot com boom",
+            "dot the i",
+            "polka dot dress",
+            "I'll be there at 5 dot 30",
+        ).forEach { prose ->
+            assertThat(Extractor.links(prose)).isEmpty()
+        }
+        assertThat(Extractor.links("site dot com").single().host).isEqualTo("site.com")
+        assertThat(Extractor.links("Squeezecoinhq.com").single().host).isEqualTo("squeezecoinhq.com")
+        assertThat(Extractor.links("drain-claim.xyz").single().host).isEqualTo("drain-claim.xyz")
         assertThat(Extractor.solanaAddresses("CA AmSLebuF5rPu1GeWswy9TV5baQtQzKVsGGrK5raEbunt")).contains(
             "AmSLebuF5rPu1GeWswy9TV5baQtQzKVsGGrK5raEbunt",
         )

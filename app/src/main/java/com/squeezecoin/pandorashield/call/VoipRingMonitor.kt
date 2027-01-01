@@ -43,7 +43,9 @@ object VoipRingMonitor {
                 if (mode == AudioManager.MODE_RINGTONE) maybeFallback(app, "audio mode ringtone")
                 if (mode == AudioManager.MODE_NORMAL) {
                     lastVoipPackage?.let { pkg ->
-                        VoipCallHandler.endRing(app, pkg, null)
+                        PandoraApp.instance.appScope.launch(VoipCallSerial.dispatcher) {
+                            VoipCallHandler.endRing(app, pkg, null)
+                        }
                     }
                 }
             }

@@ -115,6 +115,39 @@ class VoipV4oTest {
     }
 
     @Test
+    fun redialFromADifferentCallerDoesNotReuseThePriorRow() {
+        val first = VoipRingSession.accept("org.telegram.messenger", "ring-a", "Squeeze Coin", missed = false, now = 1_000)
+        VoipRingSession.update(first.state, "Squeeze Coin", "receipt-a", missed = false)
+        VoipRingSession.close("org.telegram.messenger", now = 2_000)
+        val second = VoipRingSession.accept("org.telegram.messenger", "ring-b", "Other Caller", missed = false, now = 3_000)
+        assertThat(second.created).isTrue()
+        assertThat(second.state.alertId).isNotEqualTo(first.state.alertId)
+        assertThat(second.state.caller).isEqualTo("Other Caller")
+        assertThat(second.state.receiptId).isNull()
+    }
+
+    @Test
+    fun sameCallerRedialAfterEndStartsANewRow() {
+        val first = VoipRingSession.accept("org.telegram.messenger", "ring-a", "Squeeze Coin", missed = false, now = 1_000)
+        VoipRingSession.update(first.state, "Squeeze Coin", "receipt-a", missed = false)
+        VoipRingSession.close("org.telegram.messenger", now = 2_000)
+        val again = VoipRingSession.accept("org.telegram.messenger", "ring-a2", "Squeeze Coin", missed = false, now = 3_000)
+        assertThat(again.created).isTrue()
+        assertThat(again.state.alertId).isNotEqualTo(first.state.alertId)
+        assertThat(again.state.receiptId).isNull()
+    }
+
+    @Test
+    fun missedPromotionKeepsTheRingWhenReceiptIdIsStillNull() {
+        val ring = VoipRingSession.accept("org.telegram.messenger", "ring-a", "Squeeze Coin", missed = false, now = 1_000)
+        VoipRingSession.close("org.telegram.messenger", now = 2_000)
+        val missed = VoipRingSession.accept("org.telegram.messenger", "missed-a", "Unknown caller", missed = true, now = 3_000)
+        assertThat(missed.created).isFalse()
+        assertThat(missed.state.alertId).isEqualTo(ring.state.alertId)
+        assertThat(missed.state.caller).isEqualTo("Squeeze Coin")
+    }
+
+    @Test
     fun ringingNotificationAfterRemovalStartsANewSession() {
         val first = VoipRingSession.accept("com.discord", "0|CALL_RING_dm", "SqueezeCoin", missed = false, now = 1_000)
         VoipRingSession.update(first.state, "SqueezeCoin", "receipt-1", missed = true)

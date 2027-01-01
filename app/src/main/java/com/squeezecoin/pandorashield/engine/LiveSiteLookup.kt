@@ -15,15 +15,21 @@ import javax.net.ssl.HttpsURLConnection
 
 /** Free live lookups for SiteVerdict. Failures are returned, never guessed as clean. */
 class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
-    private val http = OkHttpClient.Builder()
+    private val dnsHttp = OkHttpClient.Builder()
         .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .callTimeout(2, TimeUnit.SECONDS)
+        .build()
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .readTimeout(2500, TimeUnit.MILLISECONDS)
         .callTimeout(3, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
 
     @Volatile private var listHosts: Set<String> = emptySet()
+    @Volatile private var whitelist: Set<String> = emptySet()
     @Volatile private var listLoadedAt = 0L
     @Volatile private var listsReady = false
 
@@ -33,7 +39,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             "https://dns.google/resolve?name=$host&type=A",
         )
         for (url in urls) {
-            val body = get(url, "application/dns-json") ?: continue
+            val body = get(url, "application/dns-json", dnsHttp) ?: continue
             return@withContext try {
                 val json = JSONObject(body)
                 val status = json.optInt("Status", -1)
@@ -52,7 +58,11 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     override suspend fun redirects(url: String): RedirectAnswer = withContext(Dispatchers.IO) {
         val chain = mutableListOf<String>()
         var current = url
+        val deadline = System.currentTimeMillis() + 3_000
         repeat(5) {
+            if (System.currentTimeMillis() >= deadline) {
+                return@withContext RedirectAnswer(chain, current, true, "redirect timeout")
+            }
             chain += current
             val next = hop(current) ?: return@withContext RedirectAnswer(chain, current, false, chain.joinToString(" -> "))
             if (next == current) return@withContext RedirectAnswer(chain, current, false, chain.joinToString(" -> "))
@@ -85,8 +95,8 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     override suspend fun tls(host: String): TlsAnswer = withContext(Dispatchers.IO) {
         try {
             val conn = URL("https://$host").openConnection() as HttpsURLConnection
-            conn.connectTimeout = 4000
-            conn.readTimeout = 4000
+            conn.connectTimeout = 2500
+            conn.readTimeout = 2500
             conn.connect()
             val cert = conn.serverCertificates.firstOrNull() as? X509Certificate
             conn.disconnect()
@@ -99,8 +109,11 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
 
     override suspend fun lists(host: String): ListAnswer = withContext(Dispatchers.IO) {
         refreshLists()
-        if (!listsReady) return@withContext ListAnswer(null, false, "scam lists unavailable")
-        val hit = listHosts.firstOrNull { host == it || host.endsWith(".$it") }
+        if (!listsReady) return@withContext ListAnswer(null, false, "list unavailable")
+        if (whitelist.any { host == it || host.endsWith(".$it") }) {
+            return@withContext ListAnswer(null, true, "MetaMask whitelist")
+        }
+        val hit = listHosts.firstOrNull { listed(host, it) }
         ListAnswer(hit, true, if (hit == null) "no list hit" else "listed on $hit")
     }
 
@@ -117,7 +130,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
                     .put("threatEntryTypes", JSONArray(listOf("URL")))
                     .put("threatEntries", JSONArray().put(JSONObject().put("url", url))),
             )
-        val result = HttpJson.post(endpoint, payload.toString())
+        val result = HttpJson.post(endpoint, payload.toString(), http)
         if (!result.ok) return@withContext SafeBrowsingAnswer(false, "Safe Browsing lookup failed")
         val hit = (result.json?.optJSONArray("matches")?.length() ?: 0) > 0
         SafeBrowsingAnswer(hit, if (hit) "Safe Browsing hit" else "Safe Browsing clean")
@@ -130,7 +143,9 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         val fresh = stamp?.takeIf { it.exists() }?.readText()?.toLongOrNull()
         if (dir != null && fresh != null && System.currentTimeMillis() - fresh < SiteVerdictEngine.CACHE_MS) {
             val cached = dir.listFiles()?.filter { it.name != "refreshed_at" }.orEmpty()
-            val hosts = cached.flatMap { hostsFrom(it.readText()) }.toSet()
+            val parsed = cached.map { parseFeed(it.name, it.readText()) }
+            val hosts = parsed.flatMap { it.blocked }.toSet()
+            whitelist = parsed.flatMap { it.allowed }.toSet()
             if (hosts.isNotEmpty()) {
                 listHosts = hosts
                 listsReady = true
@@ -139,13 +154,17 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             }
         }
         val hosts = mutableSetOf<String>()
+        val allowed = mutableSetOf<String>()
         var any = false
         LIST_URLS.forEachIndexed { index, url ->
             val body = get(url, "*/*") ?: return@forEachIndexed
             any = true
-            hosts += hostsFrom(body)
+            val parsed = parseFeed(url, body)
+            hosts += parsed.blocked
+            allowed += parsed.allowed
             dir?.let { java.io.File(it, "feed-$index.txt").writeText(body) }
         }
+        whitelist = allowed
         if (any) {
             listHosts = hosts
             listsReady = true
@@ -176,10 +195,10 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     private fun resolve(base: String, location: String): String =
         if (location.startsWith("http")) location else URL(URL(base), location).toString()
 
-    private fun get(url: String, accept: String): String? {
+    private fun get(url: String, accept: String, client: OkHttpClient = http): String? {
         return try {
             val request = Request.Builder().url(url).header("Accept", accept).get().build()
-            http.newCall(request).execute().use { response ->
+            client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null else response.body?.string()
             }
         } catch (error: Exception) {
@@ -197,11 +216,61 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             "https://data.phishtank.com/data/online-valid.csv",
         )
 
+        fun listed(host: String, rule: String): Boolean {
+            val h = host.lowercase().trim('.')
+            val r = rule.lowercase().trim('.')
+            return h == r || h.endsWith(".$r")
+        }
+
+        data class FeedHosts(val blocked: Set<String>, val allowed: Set<String> = emptySet())
+
+        fun parseFeed(source: String, body: String): FeedHosts {
+            val trimmed = body.trim()
+            if (source.contains("eth-phishing-detect") || (trimmed.startsWith("{") && trimmed.contains("blacklist"))) {
+                return parseMetaMask(trimmed)
+            }
+            if (source.contains("scamsniffer") || trimmed.startsWith("[")) {
+                return FeedHosts(jsonHosts(trimmed))
+            }
+            return FeedHosts(hostsFrom(body))
+        }
+
+        fun parseMetaMask(body: String): FeedHosts {
+            return try {
+                val json = JSONObject(body)
+                FeedHosts(blocked = jsonArrayHosts(json.optJSONArray("blacklist")), allowed = jsonArrayHosts(json.optJSONArray("whitelist")))
+            } catch (_: Exception) {
+                FeedHosts(emptySet())
+            }
+        }
+
+        private fun jsonArrayHosts(array: org.json.JSONArray?): Set<String> {
+            if (array == null) return emptySet()
+            val out = mutableSetOf<String>()
+            for (i in 0 until array.length()) {
+                val value = array.optString(i).trim().lowercase()
+                Extractor.hostOf(value)?.let { out += it }
+            }
+            return out
+        }
+
+        private fun jsonHosts(body: String): Set<String> {
+            return try {
+                if (body.startsWith("[")) jsonArrayHosts(JSONArray(body))
+                else {
+                    val json = JSONObject(body)
+                    jsonArrayHosts(json.optJSONArray("blacklist") ?: json.optJSONArray("domains") ?: json.optJSONArray("blocklist"))
+                }
+            } catch (_: Exception) {
+                emptySet()
+            }
+        }
+
         fun hostsFrom(body: String): Set<String> {
             val out = mutableSetOf<String>()
             val trimmed = body.trim()
             if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-                Regex("""(?i)(?:[a-z0-9-]+\.)+[a-z]{2,24}""").findAll(trimmed).forEach { out += it.value.lowercase() }
+                return parseFeed("", body).blocked
             } else {
                 trimmed.lineSequence().forEach { line ->
                     val clean = line.substringBefore('#').trim()

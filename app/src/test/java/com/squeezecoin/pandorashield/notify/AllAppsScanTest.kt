@@ -32,4 +32,14 @@ class AllAppsScanTest {
         )
         assertThat(Extractor.links(text).single().host).isEqualTo("squeezecoinhq.com")
     }
+
+    @Test
+    fun bareDomainOnlyInMessagingStyleIsExtracted() {
+        val text = NotificationScanText.collect(
+            title = "Squeeze Coin",
+            text = null,
+            messagingTexts = listOf("Squeezecoinhq.com"),
+        )
+        assertThat(Extractor.links(text).single().url).isEqualTo("https://squeezecoinhq.com")
+    }
 }

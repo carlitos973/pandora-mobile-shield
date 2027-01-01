@@ -60,7 +60,7 @@ class LinkScannerService : NotificationListenerService() {
         val body = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         val messaging = messagingTexts(extras)
         val text = NotificationScanText.collect(
-            title = null,
+            title = title,
             text = body,
             bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
             subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
@@ -150,8 +150,7 @@ class LinkScannerService : NotificationListenerService() {
             if (!NotificationScanText.shouldScan(pkg, packageName)) return@launch
             val settings = app.repo.settings.current()
             if (!settings.shieldEnabled) return@launch
-            val combined = listOfNotNull(title, text).joinToString("\n")
-            val links = com.squeezecoin.pandorashield.engine.Extractor.links(combined)
+            val links = com.squeezecoin.pandorashield.engine.Extractor.links(text)
             val sender = title?.takeIf { it.isNotBlank() } ?: "Unknown sender"
             val appLabel = com.squeezecoin.pandorashield.data.HomeStats.labelForPackage(pkg)
             var worst = "No link found"

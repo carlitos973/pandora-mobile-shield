@@ -124,7 +124,8 @@ class SiteVerdictEngine(
         val lists = lookup.lists(host)
         checks += SiteCheck("lists", lists.checked && lists.hit == null, lists.detail)
         val key = safeBrowsingKey()?.takeIf { it.isNotBlank() }
-        val safe = lookup.safeBrowsing(finalUrl, key)
+        val safe = timed(tlsTimeoutMs) { lookup.safeBrowsing(finalUrl, key) }
+            ?: SafeBrowsingAnswer(false, "Safe Browsing timeout")
         checks += SiteCheck("Safe Browsing", safe.skipped || !safe.hit, safe.detail)
 
         val requiredFailed = dns.failed || redirects.failed || rdap.failed || !lists.checked
