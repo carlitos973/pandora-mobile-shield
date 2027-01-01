@@ -28,6 +28,11 @@ object CallAlert {
         return "$source · $who"
     }
 
+    fun scopedBody(badge: String, scope: String?, app: String, caller: String, missed: Boolean, friend: Boolean): String {
+        val core = if (friend) friendBody(app, caller, missed) else voipBody(app, caller)
+        return listOfNotNull(badge, scope, core).joinToString(" · ")
+    }
+
     fun friendBody(app: String, caller: String, missed: Boolean): String {
         val name = caller.trim().ifEmpty { "Unknown caller" }
         return if (missed) VoipFriendTrust.missedFriendBody(app, name) else VoipFriendTrust.friendBody(app, name)

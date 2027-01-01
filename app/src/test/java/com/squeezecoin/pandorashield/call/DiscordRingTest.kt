@@ -45,8 +45,10 @@ class DiscordRingTest {
         assertThat(missed.receiptId).isEqualTo("receipt-discord")
         assertThat(missed.missed).isTrue()
         assertThat(missed.caller).isEqualTo("SqueezeCoin")
-        val again = VoipRingSession.open("com.discord", "CALL_RING|0", "SqueezeCoin", missed = true, now = 2_000)
-        assertThat(again.alertId).isEqualTo(ring.alertId)
+        VoipRingSession.close("com.discord")
+        assertThat(VoipRingSession.current("com.discord", 2_000)).isNull()
+        val redial = VoipRingSession.open("com.discord", "CALL_RING|0", "SqueezeCoin", missed = false, now = 3_000)
+        assertThat(redial.alertId).isNotEqualTo(ring.alertId)
         assertThat(CallAlert.voipTitle(true, false, "Discord")).isEqualTo("Discord missed call")
     }
 

@@ -110,6 +110,8 @@ class LinkScannerService : NotificationListenerService() {
             personUri = personUri(extras),
             username = extras?.getString("username"),
             jid = extras?.getString("jid") ?: extras?.getString("caller_jid") ?: extras?.getString("user_id"),
+            hasHangUpIntent = extras?.containsKey("android.hangUpIntent") == true,
+            showChronometer = extras?.getBoolean("android.showChronometer") == true,
         )
         if (VoipCallParser.isKnownPackage(pkg) && factsCall(facts).not()) {
             val conversation = extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
@@ -136,6 +138,10 @@ class LinkScannerService : NotificationListenerService() {
             if (voip != null) {
                 val callKey = sbn.key ?: sbn.id.toString()
                 VoipCallHandler.handle(this@LinkScannerService, callKey, voip)
+                val stillRinging = facts.hasAnswerIntent || facts.hasDeclineIntent
+                if (facts.showChronometer || (facts.hasHangUpIntent && !stillRinging)) {
+                    VoipCallHandler.endRing(this@LinkScannerService, pkg, callKey)
+                }
                 return@launch
             }
             val settings = app.repo.settings.current()

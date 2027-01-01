@@ -55,16 +55,9 @@ object CallDedupe {
     fun collapse(rows: List<ReceiptEntity>, windowMs: Long = WINDOW_MS): List<ReceiptEntity> {
         val kept = mutableListOf<ReceiptEntity>()
         rows.sortedByDescending { it.createdAt }.forEach { row ->
-            val dup = isDuplicate(row.subject, row.sourceKind, row.gate, row.reason, row.createdAt, kept, windowMs)
-                ?: kept.firstOrNull { other -> sameRingSession(row, other, windowMs) }
-            if (dup == null) {
-                kept += row
-            } else if (VoipCallParser.weakCaller(dup.subject, dup.packageName?.let { VoipCallParser.appName(it) }) &&
-                !VoipCallParser.weakCaller(row.subject, row.packageName?.let { VoipCallParser.appName(it) })
-            ) {
-                kept.remove(dup)
-                kept += row
-            }
+            val key = row.dedupeKey
+            val dup = if (key.isNullOrBlank()) null else kept.firstOrNull { it.dedupeKey == key }
+            if (dup == null) kept += row
         }
         return kept.sortedByDescending { it.createdAt }
     }

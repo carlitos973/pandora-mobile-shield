@@ -47,7 +47,16 @@ object VoipCallHandler {
             ?: VoipCallParser.UNKNOWN_CALLER
         val notice = raw.copy(caller = cleaned)
         if (CallStatusFilter.isStatusCallRow(notice.caller)) return
-        val existing = VoipRingSession.current(notice.packageName)
+        val live = VoipRingSession.current(notice.packageName)
+        if (live != null && (live.key != key || live.missed)) {
+            endRing(context, notice.packageName, live.key)
+        }
+        val ended = VoipRingSession.ended(notice.packageName)
+        if (notice.missed && live == null && ended != null && ended.key == key) {
+            android.util.Log.i("PandoraVoip", "missed already closed pkg=${notice.packageName} key=$key")
+            return
+        }
+        val existing = VoipRingSession.current(notice.packageName)?.takeIf { it.key == key && !it.missed }
         val session = existing ?: VoipRingSession.open(notice.packageName, key, notice.caller, notice.missed)
         val better = existing == null || VoipRingSession.betterName(existing.caller, notice.caller, notice.packageName)
         if (existing != null && !better && existing.receiptId != null && existing.missed == notice.missed && existing.key == key) {
@@ -148,6 +157,7 @@ object VoipCallHandler {
             null
         }
         VoipRingSession.update(session, alertName, receipt?.receiptId, notice.missed)
+        if (notice.missed) VoipRingSession.close(notice.packageName)
         val decisionLabel = if (inContacts && gate.name != "BLOCK") "Trusted" else "Not trusted"
         android.util.Log.i(
             "PandoraVoip",
@@ -157,7 +167,7 @@ object VoipCallHandler {
         if (quietDiscordFriend) {
             android.util.Log.i("PandoraVoip", "quiet discord friend pkg=${notice.packageName} caller=$alertName missed=${notice.missed}")
         } else {
-            postAlert(context, notice, alertName, inContacts && gate.name != "BLOCK", receipt?.receiptId, session.alertId)
+            postAlert(context, notice, alertName, inContacts && gate.name != "BLOCK", receipt?.receiptId, session.alertId, friend.reason)
         }
     }
 
@@ -168,9 +178,19 @@ object VoipCallHandler {
         trusted: Boolean,
         receiptId: String?,
         alertId: Int,
+        reason: String = "",
     ) {
         when {
-            trusted -> AlertPoster.postVoipTrusted(context, notice.app, alertName, notice.missed, receiptId, alertId, notice.packageName)
+            trusted -> AlertPoster.postVoipTrusted(
+                context,
+                notice.app,
+                alertName,
+                notice.missed,
+                receiptId,
+                alertId,
+                notice.packageName,
+                VoipFriendTrust.scopeLabel(reason),
+            )
             notice.missed -> AlertPoster.postVoipMissed(context, notice.app, alertName, receiptId, alertId, notice.packageName)
             else -> AlertPoster.postVoipWarning(context, notice.app, alertName, receiptId, alertId, notice.packageName)
         }

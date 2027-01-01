@@ -18,6 +18,7 @@ object VoipRingSession {
     const val WINDOW_MS = 120_000L
     private val ids = AtomicInteger(4100)
     private val sessions = ConcurrentHashMap<String, VoipRingState>()
+    private val ended = ConcurrentHashMap<String, VoipRingState>()
 
     fun current(packageName: String, now: Long = System.currentTimeMillis()): VoipRingState? {
         val hit = sessions[packageName] ?: return null
@@ -30,11 +31,14 @@ object VoipRingSession {
 
     fun open(packageName: String, key: String, caller: String, missed: Boolean, now: Long = System.currentTimeMillis()): VoipRingState {
         val existing = current(packageName, now)
-        if (existing != null) return existing
+        if (existing != null && existing.key == key && !existing.missed) return existing
+        if (existing != null) close(packageName)
         val state = VoipRingState(packageName, key, ids.incrementAndGet(), caller, null, now, missed)
         sessions[packageName] = state
         return state
     }
+
+    fun ended(packageName: String): VoipRingState? = ended[packageName]
 
     fun update(state: VoipRingState, caller: String, receiptId: String?, missed: Boolean): VoipRingState {
         val next = state.copy(
@@ -53,8 +57,11 @@ object VoipRingSession {
     }
 
     fun close(packageName: String) {
-        sessions.remove(packageName)
+        sessions.remove(packageName)?.let { ended[packageName] = it }
     }
 
-    fun clear() = sessions.clear()
+    fun clear() {
+        sessions.clear()
+        ended.clear()
+    }
 }

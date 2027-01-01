@@ -176,23 +176,20 @@ class ShieldRepository(private val context: Context) {
         if (com.squeezecoin.pandorashield.call.CallStatusFilter.isStatusCallRow(result.subject, result.reason, result.headline)) {
             return null
         }
-        val now = System.currentTimeMillis()
-        val duplicate = com.squeezecoin.pandorashield.call.CallDedupe.isDuplicate(
-            result.subject,
-            sourceKind,
-            result.gate.name,
-            result.reason,
-            now,
-            db.receipts().callRows(),
-        )
-        if (duplicate != null) {
-            if (sourceKind == "VOIP_CALL" &&
-                com.squeezecoin.pandorashield.call.VoipCallParser.weakCaller(duplicate.subject, duplicate.packageName?.let { com.squeezecoin.pandorashield.call.VoipCallParser.appName(it) }) &&
-                !com.squeezecoin.pandorashield.call.VoipCallParser.weakCaller(result.subject, packageName?.let { com.squeezecoin.pandorashield.call.VoipCallParser.appName(it) })
-            ) {
-                return updateCall(duplicate.receiptId, result, packageName)
-            }
-            return duplicate
+        if (!dedupeKey.isNullOrBlank()) {
+            val same = db.receipts().byDedupe(dedupeKey)
+            if (same != null) return same
+        }
+        if (sourceKind != "VOIP_CALL") {
+            val duplicate = com.squeezecoin.pandorashield.call.CallDedupe.isDuplicate(
+                result.subject,
+                sourceKind,
+                result.gate.name,
+                result.reason,
+                System.currentTimeMillis(),
+                db.receipts().callRows(),
+            )
+            if (duplicate != null) return duplicate
         }
         val eng = localEngine()
         val stored = store(result, eng, sourceKind, dedupeKey, packageName)

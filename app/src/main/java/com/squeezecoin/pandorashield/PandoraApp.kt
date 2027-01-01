@@ -50,6 +50,7 @@ class PandoraApp : Application() {
             NotificationChannel(CH_ALERTS, "Pandora warnings", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "PASS / HOLD / BLOCK warnings for links, calls, and contract addresses"
                 enableVibration(true)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             },
         )
         nm.createNotificationChannel(

@@ -118,6 +118,22 @@ object HomeStats {
     fun callBadge(row: ReceiptEntity): String =
         if (row.sourceKind == "VOIP_CALL") "VOIP-NOTIFY · WARN ONLY" else "TELECOM · CAN BLOCK"
 
+    fun trustScope(row: ReceiptEntity): String? {
+        val reason = row.reason
+        return when {
+            reason.contains("Discord friend") -> "DISCORD FRIEND"
+            reason.contains("Trusted caller") -> "TRUSTED LIST"
+            reason.contains("Matched by display name") || reason.contains("Saved WhatsApp contact") -> "NAME MATCH"
+            reason.contains(com.squeezecoin.pandorashield.call.ContactResolver.BY_NUMBER) ||
+                reason.contains("Matched by number") ||
+                reason.contains("Person URI") ||
+                reason.contains("Saved contact") ||
+                (row.gate == "PASS" && (row.sourceKind == "VOIP_CALL" || row.sourceKind == "PSTN_CALL") &&
+                    (reason.contains("Matched contact by number") || reason.contains("Saved contact"))) -> "IN CONTACTS"
+            else -> null
+        }
+    }
+
     fun callMatchReason(row: ReceiptEntity): String {
         val reason = row.reason
         return when {

@@ -77,7 +77,7 @@ class VoipV4kTest {
     @Test
     fun ringSessionKeepsOneAlertAndUpgradesUnknownCaller() {
         val first = VoipRingSession.open("org.telegram.messenger", "key-1", "Unknown caller", missed = false, now = 1_000)
-        val again = VoipRingSession.open("org.telegram.messenger", "key-2", "Telegram", missed = false, now = 2_000)
+        val again = VoipRingSession.open("org.telegram.messenger", "key-1", "Telegram", missed = false, now = 2_000)
         assertThat(again.alertId).isEqualTo(first.alertId)
         assertThat(VoipRingSession.betterName("Unknown caller", "Squeeze Coin", "org.telegram.messenger")).isTrue()
         assertThat(VoipRingSession.betterName("Squeeze Coin", "Unknown caller", "org.telegram.messenger")).isFalse()
@@ -88,15 +88,13 @@ class VoipV4kTest {
     }
 
     @Test
-    fun unknownAndAppLabelRowsMergeIntoTheNamedRow() {
+    fun sameLiveRingRowsShareOneDedupeKey() {
         val rows = listOf(
-            call("u", "Unknown caller", 1_000),
-            call("t", "Telegram", 2_000),
-            call("n", "Squeeze Coin", 3_000),
+            call("u", "Unknown caller", 1_000, "org.telegram.messenger|4101|HOLD"),
+            call("n", "Squeeze Coin", 3_000, "org.telegram.messenger|4101|HOLD"),
         )
         val collapsed = CallDedupe.collapse(rows)
-        assertThat(collapsed.map { it.receiptId }).containsExactly("n")
-        assertThat(collapsed.single().subject).isEqualTo("Squeeze Coin")
+        assertThat(collapsed).hasSize(1)
     }
 
     @Test
@@ -108,7 +106,7 @@ class VoipV4kTest {
         assertThat(VoipAlertPolicy.INSISTENT).isFalse()
     }
 
-    private fun call(id: String, subject: String, createdAt: Long) = ReceiptEntity(
+    private fun call(id: String, subject: String, createdAt: Long, dedupeKey: String? = null) = ReceiptEntity(
         receiptId = id,
         hash = "h$id",
         kind = "CALL",
@@ -121,5 +119,6 @@ class VoipV4kTest {
         createdAt = createdAt,
         sourceKind = "VOIP_CALL",
         packageName = "org.telegram.messenger",
+        dedupeKey = dedupeKey,
     )
 }

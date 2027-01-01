@@ -28,16 +28,11 @@ class CallScreeningFixTest {
     }
 
     @Test
-    fun repeatCallerWithinTwoMinutesCollapsesUnlessVerdictChanges() {
-        val first = call("a", "VOIP_CALL", "HOLD", "+17542369166", "No contact match.", 1_000)
-        val repeat = call("b", "VOIP_CALL", "HOLD", "+1 754 236 9166", "No contact match.", 61_000)
-        val later = call("c", "VOIP_CALL", "HOLD", "+17542369166", "No contact match.", 200_000)
-        val changed = call("d", "VOIP_CALL", "PASS", "+17542369166", "Matched contact by number.", 70_000)
-        val collapsed = CallDedupe.collapse(listOf(first, repeat, later, changed))
-        assertThat(collapsed.map { it.receiptId }).containsExactly("c", "d", "b").inOrder()
-        assertThat(
-            CallDedupe.isDuplicate(repeat.subject, repeat.sourceKind, repeat.gate, repeat.reason, repeat.createdAt, listOf(first)),
-        ).isNotNull()
+    fun redialWithinTwoMinutesStaysASeparateRow() {
+        val first = call("a", "VOIP_CALL", "HOLD", "+17542369166", "No contact match.", 1_000, "ring-a")
+        val redial = call("b", "VOIP_CALL", "HOLD", "+1 754 236 9166", "No contact match.", 61_000, "ring-b")
+        val collapsed = CallDedupe.collapse(listOf(first, redial))
+        assertThat(collapsed.map { it.receiptId }).containsExactly("b", "a").inOrder()
     }
 
     @Test
@@ -64,7 +59,8 @@ class CallScreeningFixTest {
         )
         val plan = CallHistoryRepair.plan(rows, listOf(carlos))
         assertThat(plan.deleteIds).contains("status")
-        assertThat(plan.deleteIds).contains("num")
+        assertThat(plan.deleteIds).doesNotContain("num")
+        assertThat(plan.deleteIds).doesNotContain("dup")
         val name = plan.updates.first { it.receiptId == "name" }
         val keptNumber = plan.updates.first { it.receiptId == "dup" }
         assertThat(name.gate).isEqualTo("PASS")
@@ -88,7 +84,7 @@ class CallScreeningFixTest {
             call("b", "PSTN_CALL", "HOLD", "+17542369166", "No contact match.", 40),
         )
         val visible = HomeStats.rows(HomeStatKind.CALLS, rows)
-        assertThat(visible.map { it.receiptId }).containsExactly("b")
+        assertThat(visible.map { it.receiptId }).containsExactly("b", "a").inOrder()
         assertThat(HomeStats.counts(rows).callsScreened).isEqualTo(visible.size.toLong())
     }
 
@@ -99,6 +95,7 @@ class CallScreeningFixTest {
         subject: String,
         reason: String,
         createdAt: Long,
+        dedupeKey: String? = null,
     ) = ReceiptEntity(
         receiptId = id,
         hash = "h$id",
@@ -112,5 +109,6 @@ class CallScreeningFixTest {
         createdAt = createdAt,
         sourceKind = source,
         packageName = if (source == "VOIP_CALL") "com.whatsapp" else null,
+        dedupeKey = dedupeKey,
     )
 }

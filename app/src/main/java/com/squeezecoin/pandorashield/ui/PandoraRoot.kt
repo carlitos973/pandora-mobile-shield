@@ -728,6 +728,11 @@ private fun ReceiptRow(row: ReceiptEntity, onOpen: () -> Unit = {}) {
                 else -> row.sourceKind
             }
             Text("${row.gate} · ${row.pandoraVerdict} · $badge", color = color, fontWeight = FontWeight.Bold)
+            if (row.sourceKind == "VOIP_CALL" || row.sourceKind == "PSTN_CALL" || row.kind == "CALL") {
+                HomeStats.trustScope(row)?.let { scope ->
+                    Text(scope, color = PassGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             Text(row.subject, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             Text(row.reason, fontSize = 13.sp, maxLines = 3)
             Text("$time · ${row.receiptId} · ${row.hash.take(16)}…", color = Mute, fontSize = 11.sp)
@@ -965,6 +970,9 @@ private fun HomeStatRow(
                 }
                 HomeStatKind.CALLS -> {
                     Text(HomeStats.callBadge(row), color = Lemon, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    HomeStats.trustScope(row)?.let { scope ->
+                        Text(scope, color = PassGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                     if (row.sourceKind == "VOIP_CALL") {
                         Text(HomeStats.sourceApp(row), color = Mute, fontSize = 12.sp)
                     }

@@ -22,7 +22,11 @@ object CallHistoryRepair {
                 if (CallStatusFilter.isStatusCallRow(row.subject, row.reason, row.headline) || isDialerVoipRow(row)) {
                     delete += row.receiptId
                 } else {
-                    kept += reevaluate(row, contacts)
+                    kept += try {
+                        markLegacy(reevaluate(row, contacts))
+                    } catch (_: Exception) {
+                        markLegacy(row)
+                    }
                 }
             }
         val collapsed = CallDedupe.collapse(kept)
@@ -46,6 +50,14 @@ object CallHistoryRepair {
             blob.contains("com.google.android.dialer") ||
             blob.contains("com.android.server.telecom") ||
             blob.contains("com.samsung.android.incallui")
+    }
+
+    fun markLegacy(row: ReceiptEntity): ReceiptEntity {
+        if (!row.packageName.isNullOrBlank()) return row
+        if (row.sourceKind == "PSTN_CALL") return row
+        if (row.kind != "CALL" && row.sourceKind != "VOIP_CALL") return row
+        if (row.headline.startsWith("Earlier build")) return row
+        return row.copy(headline = "Earlier build · ${row.headline.ifBlank { "call" }}")
     }
 
     fun reevaluate(row: ReceiptEntity, contacts: List<ContactNameRecord>): ReceiptEntity {
@@ -88,7 +100,7 @@ object CallHistoryRepair {
 
     private fun rehash(row: ReceiptEntity): ReceiptEntity {
         return try {
-            val json = JSONObject(row.json)
+            val json = JSONObject(row.json.ifBlank { "{}" })
             json.put("reason", row.reason)
             json.put("gate", row.gate)
             json.put("headline", row.headline)

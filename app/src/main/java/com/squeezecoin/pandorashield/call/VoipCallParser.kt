@@ -40,6 +40,8 @@ data class VoipNotificationFacts(
     val personUri: String? = null,
     val username: String? = null,
     val jid: String? = null,
+    val hasHangUpIntent: Boolean = false,
+    val showChronometer: Boolean = false,
 )
 
 data class VoipParseDecision(

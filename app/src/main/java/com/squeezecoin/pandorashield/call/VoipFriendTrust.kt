@@ -64,6 +64,13 @@ object VoipFriendTrust {
     fun isTrusted(packageName: String, name: String, trusted: Set<String>): Boolean =
         trusted.contains(key(packageName, name))
 
+    fun scopeLabel(reason: String): String = when {
+        reason.contains(DISCORD_DM) || reason.contains("Discord friend") -> "DISCORD FRIEND"
+        reason.contains(TRUSTED_LIST) -> "TRUSTED LIST"
+        reason.contains("Matched by display name") || reason.contains(WHATSAPP_NAME) -> "NAME MATCH"
+        else -> "IN CONTACTS"
+    }
+
     fun friendBody(app: String, name: String): String = "$app friend · $name"
 
     fun missedFriendBody(app: String, name: String): String = "$app missed call · $name · Trusted"

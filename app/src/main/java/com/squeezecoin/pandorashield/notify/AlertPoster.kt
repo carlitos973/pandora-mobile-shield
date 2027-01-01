@@ -33,7 +33,7 @@ object AlertPoster {
         post(
             context,
             CallAlert.NOT_TRUSTED,
-            CallAlert.voipBody(app, caller),
+            CallAlert.scopedBody("VOIP-NOTIFY · WARN ONLY", null, app, caller, missed = false, friend = false),
             GateVerdict.BLOCK,
             receiptId,
             headsUp = true,
@@ -55,7 +55,7 @@ object AlertPoster {
         post(
             context,
             CallAlert.voipTitle(missed = true, inContacts = false, app = app),
-            CallAlert.voipBody(app, caller),
+            CallAlert.scopedBody("VOIP-NOTIFY · WARN ONLY", null, app, caller, missed = true, friend = false),
             GateVerdict.BLOCK,
             receiptId,
             headsUp = true,
@@ -74,11 +74,12 @@ object AlertPoster {
         receiptId: String?,
         notifyId: Int? = null,
         packageName: String? = null,
+        scope: String = "IN CONTACTS",
     ) {
         post(
             context,
             CallAlert.TRUSTED,
-            CallAlert.friendBody(app, caller, missed),
+            CallAlert.scopedBody("VOIP-NOTIFY · WARN ONLY", scope, app, caller, missed, friend = true),
             GateVerdict.PASS,
             receiptId,
             headsUp = false,
@@ -104,7 +105,11 @@ object AlertPoster {
         post(
             context,
             CallAlert.title(trusted),
-            CallAlert.body(contactName, number),
+            listOfNotNull(
+                "TELECOM · CAN BLOCK",
+                if (trusted && !contactName.isNullOrBlank()) "IN CONTACTS" else null,
+                CallAlert.body(contactName, number),
+            ).joinToString(" · "),
             if (trusted) GateVerdict.PASS else GateVerdict.BLOCK,
             receiptId,
             headsUp = !quiet,
@@ -146,8 +151,9 @@ object AlertPoster {
             .setSmallIcon(R.drawable.ic_shield)
             .setContentTitle(title)
             .setContentText(body)
-            .setPriority(if (headsUp) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(if (headsUp) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_LOW)
+            .setCategory(if (headsUp) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setOngoing(false)
             .setTimeoutAfter(com.squeezecoin.pandorashield.call.VoipAlertPolicy.TIMEOUT_MS)
@@ -155,6 +161,15 @@ object AlertPoster {
             .setColor(color)
             .setOnlyAlertOnce(true)
             .setFullScreenIntent(null, false)
+        if (headsUp) {
+            val publicVersion = NotificationCompat.Builder(context, channel)
+                .setSmallIcon(R.drawable.ic_shield)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+            builder.setPublicVersion(publicVersion)
+        }
         if (bigText) builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
         if (headsUp) {
             builder.setDefaults(NotificationCompat.DEFAULT_ALL)
@@ -174,7 +189,10 @@ object AlertPoster {
             builder.addAction(0, "Trust this caller", trustPi)
         }
         try {
-            NotificationManagerCompat.from(context).notify(notifyId ?: ids.incrementAndGet(), builder.build())
+            val id = notifyId ?: ids.incrementAndGet()
+            NotificationManagerCompat.from(context).notify(id, builder.build())
+            val importance = if (headsUp) "HIGH" else "LOW"
+            android.util.Log.i("PandoraVoip", "alert posted id=$id importance=$importance channel=$channel")
         } catch (_: SecurityException) {
             // POST_NOTIFICATIONS not granted yet.
         }
