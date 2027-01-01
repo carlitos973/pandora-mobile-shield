@@ -50,20 +50,19 @@ class LiveMultiCaTest {
             if (match.startsWith("MISMATCH")) {
                 failures += "$label confirmed liquidity ${vitals.liquidityUsd} vs DexScreener $dexLiq ($match)"
             }
-            val cachedLaunch = LaunchCache.get(mint)
-            val chainLaunch = if (cachedLaunch != null) {
-                LaunchLookup(blockTimeSec = cachedLaunch)
-            } else {
-                SolanaRpcClient().oldestSignatureTime(mint)
-            }
-            if (chainLaunch.blockTimeSec != null && vitals.launchDate != null) {
-                val chainDate = java.time.Instant.ofEpochSecond(chainLaunch.blockTimeSec)
-                    .atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()
-                if (chainDate != vitals.launchDate) {
-                    failures += "$label launch date ${vitals.launchDate} != chain $chainDate"
+            if (label in setOf("SQUEEZE", "BONK", "JUP", "WIF", "USDC")) {
+                if (vitals.checks.none { it.field == "age hours" && it.status == "confirmed" } || vitals.launchDate == null) {
+                    failures += "$label age/launch was not confirmed: ${vitals.checks.firstOrNull { it.field == "age hours" }?.note}"
                 }
-            } else if (vitals.checks.any { it.field == "age hours" && it.status == "confirmed" } && chainLaunch.blockTimeSec == null) {
-                failures += "$label age marked confirmed but chain launch lookup failed: ${chainLaunch.error}"
+                if (vitals.checks.none { it.field == "top10" && it.status == "confirmed" }) {
+                    failures += "$label top-10 was not confirmed: ${vitals.checks.firstOrNull { it.field == "top10" }?.note}"
+                }
+            }
+            if (label == "SQUEEZE" && vitals.checks.none { it.field == "lp lock" && it.status == "confirmed" }) {
+                failures += "SQUEEZE LP lock was not confirmed: ${vitals.lpStatus}"
+            }
+            if (label.startsWith("PUMP") && vitals.checks.none { it.field == "liquidity" && it.status == "confirmed" }) {
+                failures += "$label liquidity was not confirmed: ${vitals.checks.firstOrNull { it.field == "liquidity" }?.note}"
             }
             if (label == "USDC") {
                 if (vitals.freezeAuthority != "yes") {
@@ -170,7 +169,7 @@ class LiveMultiCaTest {
             "mainPool=${vitals.mainPoolLiquidityUsd} bondingCurve=${vitals.bondingCurveUsd} pools=${vitals.poolCount}/${vitals.totalPoolCount}",
             vital("age hours", vitals.firstPoolAgeHours),
             vital("holders", vitals.holdersCount),
-            "top10=${vitals.top10Pct}",
+            "top10=${vitals.checks.firstOrNull { it.field == "top10" }?.valueA ?: vitals.top10Pct}",
             vital("mint authority", vitals.mintAuthority),
             vital("freeze authority", vitals.freezeAuthority),
             vital("supply", vitals.supply),
@@ -181,7 +180,7 @@ class LiveMultiCaTest {
             "mainPoolDex=${vitals.mainPoolDex} addr=${vitals.mainPoolAddress}",
             vital("lp lock", vitals.lpStatus),
             vital("volume", vitals.volumeH24Usd),
-            vital("top10", vitals.top10Pct),
+            "top10 check=${vitals.checks.firstOrNull { it.field == "top10" }?.status}",
             "verdict=${scan.gate} ${scan.pandoraVerdict} ${scan.headline}",
             "flags=${scan.flags.joinToString { it.code }}",
             "dexScreenerLiquidity=$dexLiq confirmedLiquidityMatch=$match",

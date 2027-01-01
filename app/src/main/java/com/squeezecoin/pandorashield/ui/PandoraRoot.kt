@@ -377,7 +377,7 @@ private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
             if (v.poolCount != null) "ok" else null,
         ),
         holderVital(v),
-        checkedVital(v, "Top 10", "top10", v.top10Pct?.let { "%.1f%%".format(it) }, if (v.top10Pct != null) "ok" else null),
+        top10Vital(v),
         checkedVital(v, "Mint auth", "mint authority", v.mintAuthority?.let { if (it == "yes") "active" else "renounced" }, v.mintAuthority?.let { if (it == "yes") "red" else "ok" }),
         checkedVital(v, "Freeze auth", "freeze authority", v.freezeAuthority?.let { if (it == "yes") "active" else "renounced" }, v.freezeAuthority?.let { if (it == "yes") "amber" else "ok" }),
         checkedVital(v, "LP lock", "lp lock", v.lpStatus, if (v.lpStatus == "burned" || v.lpStatus == "locked") "ok" else "amber"),
@@ -437,6 +437,14 @@ private fun checkedVital(
 private fun shortAddr(value: String): String =
     if (value.length <= 10) value else value.take(4) + "…" + value.takeLast(4)
 
+private fun top10Vital(v: com.squeezecoin.pandorashield.engine.TokenVitals): VitalCell {
+    val check = v.checks.firstOrNull { it.field == "top10" }
+    if (check?.status == "confirmed" && check.valueA == com.squeezecoin.pandorashield.engine.LiquidityMath.STABLECOIN_TOP10) {
+        return VitalCell("Top 10", com.squeezecoin.pandorashield.engine.LiquidityMath.STABLECOIN_TOP10, "ok", com.squeezecoin.pandorashield.engine.LiquidityMath.STABLECOIN_TOP10)
+    }
+    return checkedVital(v, "Top 10", "top10", v.top10Pct?.let { "%.1f%%".format(it) }, if (v.top10Pct != null) "ok" else null)
+}
+
 private fun holderVital(v: com.squeezecoin.pandorashield.engine.TokenVitals): VitalCell {
     val check = v.checks.firstOrNull { it.field == "holders" }
     val value = v.holdersCount?.toString()
@@ -448,8 +456,8 @@ private fun holderVital(v: com.squeezecoin.pandorashield.engine.TokenVitals): Vi
         check?.valueA?.takeIf { it != "unavailable" }?.let { "${check.sourceA} $it" },
         check?.valueB?.takeIf { it != "unavailable" }?.let { "${check.sourceB} $it" },
     ).joinToString(" · ")
-    val reason = check?.note ?: "holder count not verified on-chain"
-    return VitalCell("Holders", "$value Unconfirmed, ${both.ifBlank { reason }}", "caution")
+    val reason = check?.note ?: "holder count needs an indexer; free RPC blocks getProgramAccounts for this token"
+    return VitalCell("Holders", "$value Unconfirmed, ${both.ifBlank { reason }}", "caution", reason)
 }
 
 @Composable

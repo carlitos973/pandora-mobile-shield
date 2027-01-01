@@ -39,6 +39,9 @@ object LiquidityMath {
     const val SOL = "So11111111111111111111111111111111111111112"
     const val USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
     const val USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+    const val PYUSD = "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo"
+    val ISSUER_STABLECOINS = setOf(USDC, USDT, PYUSD)
+    const val STABLECOIN_TOP10 = "Not applicable · issuer stablecoin"
     val QUOTE_SYMBOLS = setOf("SOL", "WSOL", "USDC", "USDT")
 
     fun isBondingCurve(dex: String): Boolean {

@@ -43,9 +43,10 @@ object HttpJson {
         repeat(retries.coerceAtLeast(1)) { attempt ->
             last = request(url, body, http, maxBytes)
             if (last.ok) return last
-            val retryable = last.status == null || last.status == 429 || (last.status ?: 0) >= 500
+            val retryable = last.status == null || last.status == 429 || last.status == 403 || (last.status ?: 0) >= 500
             if (!retryable || attempt == retries - 1) return last
-            val wait = if (last.status == 429) 1_500L * (attempt + 1) else 400L * (attempt + 1)
+            val base = if (last.status == 429 || last.status == 403) 800L else 400L
+            val wait = base * (1L shl attempt) + (Math.random() * 350).toLong()
             ShieldLog.w("Retry ${attempt + 1}/$retries for $url after ${last.error}")
             try {
                 Thread.sleep(wait)

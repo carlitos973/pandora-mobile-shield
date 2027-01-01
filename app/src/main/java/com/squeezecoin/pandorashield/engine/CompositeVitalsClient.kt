@@ -28,7 +28,6 @@ class CompositeVitalsClient(
         val supplyD = async { rpc.supplyDetail(mint) }
         val rugD = async { rug.fetch(mint) }
         val jupD = async { jupiter.priceUsd(mint) }
-        val launchD = async { launchTime(mint) }
         val holdersChainD = async { rpc.holderCountOnChain(mint) }
 
         val g = geckoD.await()
@@ -37,9 +36,19 @@ class CompositeVitalsClient(
         val supply = supplyD.await()
         val r = rugD.await()
         val jupPrice = jupD.await()
-        val launch = launchD.await()
+        val poolForLaunch = (d.pools + g.pools).mapNotNull { it.address }.firstOrNull()
+        val launch = launchTime(mint, poolForLaunch)
         val chainHolders = holdersChainD.await()
-        val largest = rpc.largestAccounts(mint, supply.rawAmount ?: m.supply)
+        val issuerStablecoin = mint in LiquidityMath.ISSUER_STABLECOINS
+        var largest = if (issuerStablecoin) {
+            HolderSnapshot(true, top10Pct = null)
+        } else {
+            rpc.largestAccounts(mint, supply.rawAmount ?: m.supply)
+        }
+        if (!issuerStablecoin && !largest.ok && r.holders.addresses.size >= 10) {
+            val verified = rpc.top10FromAccounts(r.holders.addresses, supply.rawAmount ?: m.supply)
+            if (verified.ok) largest = verified
+        }
 
         val sources = mutableListOf<SourceStatus>()
         sources += SourceStatus("GeckoTerminal", g.ok, g.error ?: "ok")
@@ -53,6 +62,7 @@ class CompositeVitalsClient(
         sources += SourceStatus("RugCheck holders", r.holders.ok, r.holders.error ?: r.error ?: "ok")
 
         val solPrice = solPriceUsd()
+        val pumpCurve = rpc.pumpBondingCurve(mint)
         val feedPrice = g.priceUsd ?: d.priceUsd ?: jupPrice
         val verifiedGecko = if (g.ok) chain.verify(g.pools, mint, feedPrice, solPrice) else emptyList()
         val verifiedDex = if (d.ok) chain.verify(d.pools, mint, feedPrice, solPrice) else emptyList()
@@ -111,7 +121,7 @@ class CompositeVitalsClient(
                 "age hours", "confirmed", trim(ageHours), "Genesis Block", launchDate ?: trim(ageHours),
                 if (feedAge != null) "pool feeds" else null,
                 feedAge?.let { trim(it) },
-                "Launch time is the mint's oldest signature blockTime.",
+                "Launch time is the oldest signature of the metadata account, or the mint if metadata is absent.",
             )
         } else {
             val feed = d.firstPoolAgeHours ?: g.firstPoolAgeHours
@@ -150,8 +160,11 @@ class CompositeVitalsClient(
             "$" + String.format(java.util.Locale.US, "%,.0f", it)
         }
         val onChainLiquidity = verified.any { it.onChainUsd != null }
+        val curveUsd = pumpCurveUsd(pumpCurve, supply.decimals ?: m.decimals, price, solPrice)
         val liquidityCheck = if (onChainLiquidity && liq.tradableUsd != null) {
             VitalCheck("liquidity", "confirmed", "validated", "on-chain vaults", "validated", note = "Validated on-chain.")
+        } else if (curveUsd != null) {
+            VitalCheck("liquidity", "confirmed", trim(curveUsd), "pump.fun bonding curve", trim(curveUsd), note = "Bonding curve real SOL and token reserves read on-chain.")
         } else {
             liqCheck.second
         }
@@ -173,7 +186,7 @@ class CompositeVitalsClient(
             val (shown, check) = AccuracyGate.numeric("holders", "GeckoTerminal", geckoH?.toDouble(), "RugCheck", rugH?.toDouble()) {
                 String.format(java.util.Locale.US, "%,.0f", it)
             }
-            val why = chainHolders.error ?: "Free RPC did not return a holder count."
+            val why = "holder count needs an indexer; free RPC blocks getProgramAccounts for this token"
             shown?.toInt() to check.copy(
                 status = if (check.status == "confirmed") "single" else check.status,
                 note = "$why GeckoTerminal=${geckoH ?: "unavailable"} RugCheck=${rugH ?: "unavailable"}.",
@@ -191,8 +204,12 @@ class CompositeVitalsClient(
             AccuracyGate.authority("freeze authority", "Solana RPC", m.freezeAuthority, "RugCheck", r.freezeAuthority)
         }
         val volumeCheck = AccuracyGate.numeric("volume", "GeckoTerminal", g.volumeH24Usd, "DexScreener", d.volumeH24Usd)
-        val top10Check = if (largest.ok && largest.top10Pct != null) {
-            VitalCheck("top10", "confirmed", trim(largest.top10Pct), "Solana RPC", trim(largest.top10Pct), note = "getTokenLargestAccounts.")
+        val top10Check = if (issuerStablecoin) {
+            VitalCheck("top10", "confirmed", LiquidityMath.STABLECOIN_TOP10, "Pandora", LiquidityMath.STABLECOIN_TOP10, note = LiquidityMath.STABLECOIN_TOP10)
+        } else if (largest.ok && largest.top10Pct != null) {
+            VitalCheck("top10", "confirmed", trim(largest.top10Pct), "Solana RPC", trim(largest.top10Pct),             note = "Top 10 token accounts read on-chain and divided by supply." + if (largest.labels.isBlank()) "" else " ${largest.labels}")
+        } else if (chainHolders.top10Pct != null) {
+            VitalCheck("top10", "confirmed", trim(chainHolders.top10Pct), "Solana RPC", trim(chainHolders.top10Pct), note = "Top 10 summed from getProgramAccounts balances divided by on-chain supply.")
         } else {
             VitalCheck("top10", "single", largest.top10Pct?.let { trim(it) } ?: "unavailable", "RugCheck", r.holders.top10Pct?.let { trim(it) } ?: "unavailable", note = largest.error ?: "Largest accounts unavailable.")
         }
@@ -210,7 +227,7 @@ class CompositeVitalsClient(
             priceUsd = price,
             fdvUsd = fdv,
             marketCapUsd = fdv,
-            liquidityUsd = liq.tradableUsd ?: liqCheck.first,
+            liquidityUsd = liq.tradableUsd ?: curveUsd ?: liqCheck.first,
             mainPoolLiquidityUsd = mainLiq ?: liq.mainPoolUsd,
             bondingCurveUsd = liq.bondingCurveUsd ?: g.bondingCurveUsd,
             volumeH24Usd = g.volumeH24Usd ?: d.volumeH24Usd,
@@ -224,7 +241,7 @@ class CompositeVitalsClient(
             poolCount = liq.activePools.takeIf { liq.totalPools > 0 },
             totalPoolCount = liq.totalPools.takeIf { it > 0 },
             holdersCount = holderCheck.first ?: g.holdersCount?.takeIf { it > 0 } ?: r.holderCount?.takeIf { it > 0 },
-            top10Pct = largest.top10Pct ?: r.holders.top10Pct ?: g.top10Pct,
+            top10Pct = largest.top10Pct ?: chainHolders.top10Pct ?: r.holders.top10Pct ?: g.top10Pct,
             mintAuthority = mintCheck.first ?: m.mintAuthority ?: r.mintAuthority,
             freezeAuthority = freezeCheck.first ?: m.freezeAuthority ?: r.freezeAuthority,
             supply = supply.rawAmount ?: m.supply,
@@ -250,11 +267,23 @@ class CompositeVitalsClient(
         live
     }
 
-    private suspend fun launchTime(mint: String): LaunchLookup {
+    private suspend fun launchTime(mint: String, poolAddress: String?): LaunchLookup {
         LaunchCache.get(mint)?.let { return LaunchLookup(blockTimeSec = it) }
-        val found = rpc.oldestSignatureTime(mint)
+        val found = rpc.launchLookup(mint, poolAddress)
         found.blockTimeSec?.let { LaunchCache.put(mint, it) }
         return found
+    }
+
+    private fun pumpCurveUsd(
+        curve: SolanaRpcClient.PumpCurve?,
+        decimals: Int?,
+        tokenPrice: Double?,
+        solPrice: Double?,
+    ): Double? {
+        if (curve == null || curve.complete || decimals == null || tokenPrice == null || solPrice == null) return null
+        val sol = curve.realSol / 1_000_000_000.0
+        val tokens = curve.realToken / Math.pow(10.0, decimals.toDouble())
+        return sol * solPrice + tokens * tokenPrice
     }
 
     private fun constantProduct(dex: String?): Boolean {

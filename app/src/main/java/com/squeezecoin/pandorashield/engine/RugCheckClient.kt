@@ -27,13 +27,16 @@ class RugCheckClient(
             var top10 = 0.0
             var top1 = 0.0
             val n = minOf(10, top.length())
+            val addresses = mutableListOf<String>()
             for (i in 0 until n) {
-                val pct = top.optJSONObject(i)?.optDouble("pct") ?: continue
+                val row = top.optJSONObject(i) ?: continue
+                val pct = row.optDouble("pct")
                 if (pct.isNaN()) continue
                 top10 += pct
                 if (i == 0) top1 = pct
+                row.optString("address").takeIf { it.isNotBlank() }?.let { addresses += it }
             }
-            HolderSnapshot(true, top10Pct = top10, topWalletPct = top1, accounts = top.length())
+            HolderSnapshot(true, top10Pct = top10, topWalletPct = top1, accounts = top.length(), addresses = addresses)
         }
         val token = res.json.optJSONObject("token")
         fun auth(key: String): String? {

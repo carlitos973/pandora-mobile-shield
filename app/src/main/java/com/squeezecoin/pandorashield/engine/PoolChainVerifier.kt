@@ -103,6 +103,7 @@ class PoolChainVerifier(
             METEORA_DAMM_V2 -> if (raw.size >= 296) pair(232, 264) else emptyList()
             METEORA_DLMM -> if (raw.size >= 216) pair(152, 184) else emptyList()
             METEORA_DYN -> if (raw.size >= 298) pair(234, 266) else emptyList()
+            SolanaPda.PUMPSWAP_PROGRAM -> if (raw.size >= 203) pair(139, 171) else emptyList()
             else -> emptyList()
         }
     }

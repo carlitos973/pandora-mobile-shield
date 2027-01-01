@@ -32,6 +32,7 @@ data class HolderCountLookup(
     val count: Int? = null,
     val scanned: Int = 0,
     val error: String? = null,
+    val top10Pct: Double? = null,
 )
 
 data class HolderSnapshot(
@@ -40,6 +41,8 @@ data class HolderSnapshot(
     val top10Pct: Double? = null,
     val topWalletPct: Double? = null,
     val accounts: Int = 0,
+    val labels: String = "",
+    val addresses: List<String> = emptyList(),
 )
 
 class SolanaRpcClient(
@@ -47,6 +50,8 @@ class SolanaRpcClient(
         "https://api.mainnet-beta.solana.com",
         "https://api.mainnet.solana.com",
         "https://solana-rpc.publicnode.com",
+        "https://rpc.ankr.com/solana",
+        "https://solana.drpc.org",
     ),
 ) {
     suspend fun mintAccount(mint: String): MintAccount {
@@ -92,45 +97,160 @@ class SolanaRpcClient(
      * that signature's blockTime. The mint account's first transaction is the
      * launch. Cached by the caller.
      */
-    suspend fun oldestSignatureTime(mint: String, maxPages: Int = 250): LaunchLookup {
+    suspend fun oldestSignatureTime(mint: String, maxPages: Int = 250): LaunchLookup =
+        launchLookup(mint, poolAddress = null, maxPages = maxPages)
+
+    /**
+     * Launch time from the Metaplex metadata PDA, then the master edition,
+     * Token-2022 metadata, and only then the mint. A pruned RPC that returns
+     * a short page is not treated as genesis.
+     */
+    suspend fun launchLookup(mint: String, poolAddress: String?, maxPages: Int = 800): LaunchLookup {
+        val candidates = mutableListOf<Pair<String, String>>()
+        SolanaPda.metadata(mint)?.let { candidates += "metadata" to it }
+        SolanaPda.masterEdition(mint)?.let { candidates += "edition" to it }
+        token2022Metadata(mint)?.let { candidates += "token-2022 metadata" to it }
+        candidates += "mint" to mint
+        if (!poolAddress.isNullOrBlank()) candidates += "pool" to poolAddress
+        var lastError = "No genesis signature found"
+        for ((label, address) in candidates) {
+            val found = walkSignatures(address, maxPages)
+            if (found.blockTimeSec != null) {
+                return found.copy(error = null)
+            }
+            if (found.error == "no signatures") continue
+            if (found.error != null) lastError = "$label: ${found.error}"
+            // A history that exists but could not be finished is not replaced by a later account.
+            if (found.signature != null || found.error?.contains("budget") == true) {
+                return LaunchLookup(signature = found.signature, error = lastError)
+            }
+        }
+        return LaunchLookup(error = lastError)
+    }
+
+    private suspend fun walkSignatures(address: String, maxPages: Int): LaunchLookup {
         var before: String? = null
         var oldestSig: String? = null
+        var oldestSlot: Long? = null
         var oldestTime: Long? = null
         var pages = 0
         while (pages < maxPages) {
-            val opts = JSONObject().put("limit", 1000)
-            if (before != null) opts.put("before", before)
-            var body = rpc("getSignaturesForAddress", JSONArray().put(mint).put(opts), retries = 2)
-            if (!body.ok) {
-                preferredEndpoint = null
-                try { Thread.sleep(800) } catch (_: InterruptedException) { }
-                body = rpc("getSignaturesForAddress", JSONArray().put(mint).put(opts), retries = 2)
+            var page = signaturePage(address, before)
+            if (page == null) {
+                try { Thread.sleep(1_500) } catch (_: InterruptedException) { }
+                page = signaturePage(address, before)
             }
-            if (!body.ok) return LaunchLookup(signature = oldestSig, error = body.error ?: "signature history unavailable")
-            var arr = body.json?.optJSONArray("result")
-            if (arr == null || arr.length() == 0) {
-                val continued = signaturesFromAnyEndpoint(mint, before)
-                if (continued == null) {
-                    return LaunchLookup(signature = oldestSig, error = "Free RPC could not confirm the end of mint history.")
-                }
-                if (continued.length() == 0) break
-                arr = continued
-            }
-            val last = arr.optJSONObject(arr.length() - 1)
+            if (page == null) return LaunchLookup(signature = oldestSig, error = "signature page unavailable")
+            if (page.length() == 0) break
+            val last = page.optJSONObject(page.length() - 1)
             oldestSig = last?.optString("signature")?.ifBlank { null } ?: oldestSig
+            oldestSlot = last?.optLong("slot")?.takeIf { it > 0 } ?: oldestSlot
             oldestTime = last?.optLong("blockTime")?.takeIf { it > 0 } ?: oldestTime
             pages++
             before = oldestSig ?: break
+            if (page.length() < 1000) {
+                val confirmed = signaturePage(address, before)
+                if (confirmed == null) return LaunchLookup(signature = oldestSig, error = "could not confirm the end of history")
+                if (confirmed.length() > 0) {
+                    before = oldestSig
+                    continue
+                }
+                break
+            }
         }
         if (pages >= maxPages && before != null) {
-            return LaunchLookup(error = "Mint history is longer than the free RPC page budget ($maxPages pages).")
+            val more = signaturePage(address, before)
+            if (more != null && more.length() > 0) {
+                return LaunchLookup(error = "history is longer than the free RPC page budget ($maxPages pages)")
+            }
         }
-        if (oldestSig == null) return LaunchLookup(error = "No signatures found for this mint")
-        if (oldestTime == null) {
-            oldestTime = transactionBlockTime(oldestSig)
-        }
-        if (oldestTime == null) return LaunchLookup(signature = oldestSig, error = "Oldest signature has no blockTime")
+        if (oldestSig == null) return LaunchLookup(error = "no signatures")
+        if (oldestTime == null && oldestSlot != null) oldestTime = blockTime(oldestSlot)
+        if (oldestTime == null) oldestTime = transactionBlockTime(oldestSig)
+        if (oldestTime == null) return LaunchLookup(signature = oldestSig, error = "oldest signature has no blockTime")
         return LaunchLookup(signature = oldestSig, blockTimeSec = oldestTime, pages = pages)
+    }
+
+    /** Returns the longest successful page. Empty only when every answering endpoint is empty. */
+    private suspend fun signaturePage(address: String, before: String?): JSONArray? {
+        val opts = JSONObject().put("limit", 1000)
+        if (before != null) opts.put("before", before)
+        var best: JSONArray? = null
+        var sawEmpty = false
+        var sawAnswer = false
+        val archival = listOf(
+            "https://api.mainnet-beta.solana.com",
+            "https://api.mainnet.solana.com",
+        )
+        for (endpoint in archival + endpoints.filter { it !in archival }) {
+            val payload = JSONObject()
+                .put("jsonrpc", "2.0")
+                .put("id", 1)
+                .put("method", "getSignaturesForAddress")
+                .put("params", JSONArray().put(address).put(opts))
+                .toString()
+            val body = HttpJson.post(endpoint, payload, retries = 1)
+            val arr = body.json?.optJSONArray("result")
+            if (arr == null) continue
+            sawAnswer = true
+            if (arr.length() == 1000) return arr
+            if (arr.length() == 0) sawEmpty = true
+            else if (best == null || arr.length() > best.length()) best = arr
+        }
+        if (best != null && best.length() == 1000) return best
+        // A short or empty page is the end only when an archival endpoint says nothing older exists.
+        val cursor = best?.optJSONObject(best.length() - 1)?.optString("signature") ?: before
+        var archivalEmpty = false
+        for (endpoint in archival) {
+            val next = JSONObject().put("limit", 1000)
+            if (!cursor.isNullOrBlank() && best != null) next.put("before", cursor)
+            else if (!before.isNullOrBlank()) next.put("before", before)
+            val payload = JSONObject()
+                .put("jsonrpc", "2.0")
+                .put("id", 1)
+                .put("method", "getSignaturesForAddress")
+                .put("params", JSONArray().put(address).put(next))
+                .toString()
+            var arr = HttpJson.post(endpoint, payload, retries = 2).json?.optJSONArray("result")
+            if (arr == null) {
+                try { Thread.sleep(800) } catch (_: InterruptedException) { }
+                arr = HttpJson.post(endpoint, payload, retries = 1).json?.optJSONArray("result")
+            }
+            if (arr != null && arr.length() > 0) return arr
+            if (arr != null && arr.length() == 0) archivalEmpty = true
+        }
+        if (!archivalEmpty) return null
+        return best ?: JSONArray()
+    }
+
+    private suspend fun blockTime(slot: Long): Long? {
+        val body = rpc("getBlockTime", JSONArray().put(slot), retries = 2)
+        val t = body.json?.optLong("result") ?: return null
+        return t.takeIf { it > 0 }
+    }
+
+    private suspend fun token2022Metadata(mint: String): String? {
+        val account = accountData(mint) ?: return null
+        if (account.first != SolanaPda.TOKEN_2022 || account.second.size <= 166) return null
+        // Token-2022 metadata pointer stores the metadata account after the mint base.
+        val raw = account.second
+        var offset = 166
+        while (offset + 4 <= raw.size) {
+            val type = (raw[offset].toInt() and 0xff) or ((raw[offset + 1].toInt() and 0xff) shl 8)
+            val len = (raw[offset + 2].toInt() and 0xff) or ((raw[offset + 3].toInt() and 0xff) shl 8)
+            if (type == 0 || len <= 0 || offset + 4 + len > raw.size) break
+            if (type == 18 && len >= 64) {
+                return Base58.encode(raw.copyOfRange(offset + 4 + 32, offset + 4 + 64))
+            }
+            offset += 4 + len
+        }
+        return null
+    }
+
+    private fun backoff(status: Int?) {
+        val base = if (status == 429 || status == 403) 700L else 250L
+        val jitter = (Math.random() * 400).toLong()
+        try { Thread.sleep(base + jitter) } catch (_: InterruptedException) { }
     }
 
     suspend fun holderCountOnChain(mint: String): HolderCountLookup {
@@ -154,21 +274,33 @@ class SolanaRpcClient(
             .toString()
         var body = HttpResult(false, error = "no RPC endpoint", url = endpoints.first())
         for (endpoint in endpoints) {
-            body = HttpJson.postCapped(endpoint, payload, maxBytes = 12_000_000, retries = 1)
+            body = HttpJson.postCapped(endpoint, payload, maxBytes = 12_000_000, retries = 2)
             if (body.ok && body.json?.has("error") != true) break
             val rpcErr = body.json?.optJSONObject("error")?.optString("message")
             if (rpcErr != null) body = body.copy(ok = false, error = "RPC getProgramAccounts at $endpoint: $rpcErr")
+            backoff(body.status)
         }
-        if (!body.ok) return HolderCountLookup(error = body.error ?: "getProgramAccounts unavailable")
+        if (!body.ok) {
+            return HolderCountLookup(error = "holder count needs an indexer; free RPC blocks getProgramAccounts for this token")
+        }
         val arr = body.json?.optJSONArray("result")
             ?: return HolderCountLookup(error = body.json?.optJSONObject("error")?.optString("message") ?: "No program accounts")
         var nonzero = 0
+        val amounts = ArrayList<Long>(arr.length())
         for (i in 0 until arr.length()) {
             val data = arr.optJSONObject(i)?.optJSONObject("account")?.optJSONArray("data")?.optString(0).orEmpty()
             val amount = decodeAmount(data)
-            if (amount > 0L) nonzero++
+            if (amount > 0L) {
+                nonzero++
+                amounts += amount
+            }
         }
-        return HolderCountLookup(count = nonzero, scanned = arr.length())
+        amounts.sortDescending()
+        val supplyRaw = supplyDetail(mint).rawAmount?.toDoubleOrNull()
+        val top10 = if (supplyRaw != null && supplyRaw > 0.0 && amounts.isNotEmpty()) {
+            amounts.take(10).sum().toDouble() / supplyRaw * 100.0
+        } else null
+        return HolderCountLookup(count = nonzero, scanned = arr.length(), top10Pct = top10)
     }
 
     private suspend fun signaturesFromAnyEndpoint(mint: String, before: String?): JSONArray? {
@@ -211,11 +343,17 @@ class SolanaRpcClient(
     }
 
     suspend fun largestAccounts(mint: String, supplyAmount: String?): HolderSnapshot {
-        var body = rpc("getTokenLargestAccounts", JSONArray().put(mint), retries = 2)
-        if (!body.ok) {
-            try { Thread.sleep(1_200) } catch (_: InterruptedException) { }
-            preferredEndpoint = null
-            body = rpc("getTokenLargestAccounts", JSONArray().put(mint), retries = 2)
+        LargestCache.get(mint)?.let { return it }
+        var body = HttpResult(false, error = "largest accounts unavailable", url = endpoints.first())
+        repeat(6) { attempt ->
+            body = rpcOn(listOf("https://solana-mainnet.gateway.tatum.io"), "getTokenLargestAccounts", JSONArray().put(mint))
+            val n = body.json?.optJSONObject("result")?.optJSONArray("value")?.length() ?: 0
+            if (body.ok && n > 0) return@repeat
+            try { Thread.sleep(20_000L + (Math.random() * 500).toLong()) } catch (_: InterruptedException) { }
+        }
+        val got = body.json?.optJSONObject("result")?.optJSONArray("value")?.length() ?: 0
+        if (!body.ok || got == 0) {
+            body = rpcOn(largestEndpoints, "getTokenLargestAccounts", JSONArray().put(mint))
         }
         if (!body.ok) return HolderSnapshot(false, body.error)
         val arr = body.json?.optJSONObject("result")?.optJSONArray("value")
@@ -225,13 +363,95 @@ class SolanaRpcClient(
         var top10 = 0.0
         var top1 = 0.0
         val n = minOf(10, arr.length())
+        val addresses = mutableListOf<String>()
         for (i in 0 until n) {
-            val amt = arr.optJSONObject(i)?.optString("amount")?.toDoubleOrNull() ?: continue
+            val row = arr.optJSONObject(i) ?: continue
+            val amt = row.optString("amount").toDoubleOrNull() ?: continue
             val pct = amt / supply * 100.0
             top10 += pct
             if (i == 0) top1 = pct
+            row.optString("address").takeIf { it.isNotBlank() }?.let { addresses += it }
         }
-        return HolderSnapshot(true, top10Pct = top10, topWalletPct = top1, accounts = arr.length())
+        val labels = ownerLabels(addresses)
+        val snap = HolderSnapshot(true, top10Pct = top10, topWalletPct = top1, accounts = arr.length(), labels = labels)
+        LargestCache.put(mint, snap)
+        return snap
+    }
+
+    private suspend fun ownerLabels(addresses: List<String>): String {
+        if (addresses.isEmpty()) return ""
+        val accounts = JSONArray()
+        addresses.forEach { accounts.put(it) }
+        val body = rpc(
+            "getMultipleAccounts",
+            JSONArray().put(accounts).put(JSONObject().put("encoding", "jsonParsed")),
+            retries = 2,
+        )
+        val vals = body.json?.optJSONObject("result")?.optJSONArray("value") ?: return ""
+        val labels = mutableListOf<String>()
+        for (i in 0 until vals.length()) {
+            val owner = vals.optJSONObject(i)?.optJSONObject("data")?.optJSONObject("parsed")
+                ?.optJSONObject("info")?.optString("owner").orEmpty()
+            val label = when (owner) {
+                SolanaPda.INCINERATOR -> "burn"
+                "" -> null
+                else -> null
+            }
+            if (label != null) labels += "${addresses.getOrNull(i)?.take(4)} $label"
+        }
+        return labels.joinToString(", ")
+    }
+
+    data class PumpCurve(
+        val address: String,
+        val virtualToken: Long,
+        val virtualSol: Long,
+        val realToken: Long,
+        val realSol: Long,
+        val complete: Boolean,
+    )
+
+    suspend fun top10FromAccounts(addresses: List<String>, supplyAmount: String?): HolderSnapshot {
+        val supply = supplyAmount?.toDoubleOrNull()
+        if (addresses.size < 10 || supply == null || supply <= 0.0) {
+            return HolderSnapshot(false, "Top holder accounts unavailable for on-chain re-read")
+        }
+        val accounts = JSONArray()
+        addresses.take(10).forEach { accounts.put(it) }
+        val body = rpc(
+            "getMultipleAccounts",
+            JSONArray().put(accounts).put(JSONObject().put("encoding", "jsonParsed")),
+            retries = 2,
+        )
+        val vals = body.json?.optJSONObject("result")?.optJSONArray("value")
+            ?: return HolderSnapshot(false, body.error ?: "Top holder accounts could not be read")
+        var top10 = 0.0
+        var top1 = 0.0
+        val labels = mutableListOf<String>()
+        for (i in 0 until vals.length()) {
+            val info = vals.optJSONObject(i)?.optJSONObject("data")?.optJSONObject("parsed")?.optJSONObject("info")
+                ?: return HolderSnapshot(false, "Top holder account $i missing on-chain")
+            val amt = info.optJSONObject("tokenAmount")?.optString("amount")?.toDoubleOrNull()
+                ?: return HolderSnapshot(false, "Top holder account $i has no balance")
+            val pct = amt / supply * 100.0
+            top10 += pct
+            if (i == 0) top1 = pct
+            val owner = info.optString("owner")
+            if (owner == SolanaPda.INCINERATOR) labels += "burn"
+        }
+        return HolderSnapshot(true, top10Pct = top10, topWalletPct = top1, accounts = vals.length(), labels = labels.joinToString(", "))
+    }
+
+    suspend fun pumpBondingCurve(mint: String): PumpCurve? {
+        val address = SolanaPda.pumpBondingCurve(mint) ?: return null
+        val raw = accountBytes(address) ?: return null
+        if (raw.size < 49) return null
+        fun u64(off: Int): Long {
+            var v = 0L
+            for (i in 0 until 8) v = v or ((raw[off + i].toLong() and 0xff) shl (8 * i))
+            return v
+        }
+        return PumpCurve(address, u64(8), u64(16), u64(24), u64(32), raw[48].toInt() != 0)
     }
 
     suspend fun accountBytes(address: String): ByteArray? = accountData(address)?.second
@@ -358,7 +578,32 @@ class SolanaRpcClient(
         return rpc("simulateTransaction", JSONArray().put(base64Tx).put(cfg), retries = 3)
     }
 
+    private val largestEndpoints = listOf(
+        "https://solana-mainnet.gateway.tatum.io",
+        "https://rpc.magicblock.app/mainnet",
+        "https://api.mainnet-beta.solana.com",
+        "https://api.mainnet.solana.com",
+    )
+
     @Volatile private var preferredEndpoint: String? = null
+
+    private suspend fun rpcOn(urls: List<String>, method: String, params: JSONArray): HttpResult {
+        var last = HttpResult(false, error = "no RPC endpoint", url = urls.first())
+        for (endpoint in urls) {
+            val payload = JSONObject()
+                .put("jsonrpc", "2.0")
+                .put("id", 1)
+                .put("method", method)
+                .put("params", params)
+                .toString()
+            last = HttpJson.post(endpoint, payload, retries = 1)
+            if (last.ok && last.json?.has("error") != true) return last
+            val rpcErr = last.json?.optJSONObject("error")?.optString("message")
+            if (rpcErr != null) last = last.copy(ok = false, error = "RPC $method at $endpoint: $rpcErr")
+            backoff(last.status)
+        }
+        return last
+    }
 
     private suspend fun rpc(method: String, params: JSONArray, retries: Int = 3): HttpResult {
         var last = HttpResult(false, error = "no RPC endpoint", url = endpoints.first())
