@@ -10,6 +10,7 @@ import org.junit.Test
 class NetworkPathTest {
     @Test
     fun geckoTerminalParsesMockServer() = runBlocking {
+        FeedBackoff.clear()
         val server = MockWebServer()
         server.enqueue(MockResponse().setBody(TOKEN_JSON))
         server.enqueue(MockResponse().setBody(INFO_JSON))

@@ -13,6 +13,11 @@
     <queries>
         <package android:name="com.google.android.apps.messaging" />
         <package android:name="org.telegram.messenger" />
+        <package android:name="org.telegram.messenger.web" />
+        <package android:name="org.thunderdog.challegram" />
+        <package android:name="com.discord" />
+        <package android:name="com.facebook.orca" />
+        <package android:name="com.google.android.apps.googlevoice" />
         <package android:name="com.twitter.android" />
         <package android:name="chat.simplex.app" />
         <package android:name="com.whatsapp" />

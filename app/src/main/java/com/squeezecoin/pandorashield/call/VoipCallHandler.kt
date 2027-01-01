@@ -16,10 +16,29 @@ object VoipCallHandler {
 
     suspend fun handle(context: Context, key: String, notice: VoipCallNotice) {
         if (!seen.add(key)) return
+        try {
+            decideAndAlert(context, key, notice)
+        } catch (error: Exception) {
+            seen.remove(key)
+            android.util.Log.i(
+                "PandoraVoip",
+                "decision pkg=${notice.packageName} callerType=unknown caller=${notice.caller} decision=Not trusted",
+            )
+            com.squeezecoin.pandorashield.engine.ShieldLog.e("VoIP call handling failed", error)
+            AlertPoster.postVoipWarning(context, notice.app, notice.caller.ifBlank { "Unknown" }, null)
+        }
+    }
+
+    private suspend fun decideAndAlert(context: Context, key: String, raw: VoipCallNotice) {
+        val notice = raw.copy(caller = VoipCallParser.usableCaller(raw.caller) ?: raw.caller.ifBlank { "unknown" })
         val app = PandoraApp.instance
         val settings = app.repo.settings.current()
         if (!settings.shieldEnabled || !settings.callScreen || !settings.voipWarnings) {
             android.util.Log.i("PandoraVoip", "skip pkg=${notice.packageName} shield=${settings.shieldEnabled} calls=${settings.callScreen} voip=${settings.voipWarnings}")
+            android.util.Log.i(
+                "PandoraVoip",
+                "decision pkg=${notice.packageName} callerType=${callerType(notice)} caller=${notice.caller} decision=Not trusted",
+            )
             AlertPoster.postVoipWarning(context, notice.app, notice.caller, null)
             return
         }
@@ -83,13 +102,22 @@ object VoipCallHandler {
             flags = listOf(Flag(if (gate.name == "BLOCK") "red" else "amber", "voip_call", reason, notice.app)),
         )
         val dedup = listOf(notice.packageName.ifBlank { notice.app }, key, gate.name).joinToString("|")
-        val receipt = if (app.repo.receiptsSeen(dedup)) null else app.repo.storeCall(result, sourceKind = "VOIP_CALL", dedupeKey = dedup)
+        val receipt = try {
+            if (app.repo.receiptsSeen(dedup)) null else app.repo.storeCall(
+                result,
+                sourceKind = "VOIP_CALL",
+                dedupeKey = dedup,
+                packageName = notice.packageName,
+            )
+        } catch (error: Exception) {
+            com.squeezecoin.pandorashield.engine.ShieldLog.e("VoIP receipt store failed", error)
+            null
+        }
         val alertName = numberMatch ?: nameMatch.displayName ?: notice.caller
-        val callerType = if (callerIsNumber) "number" else "name"
         val decisionLabel = if ((numberMatch != null || nameMatch.inContacts) && gate.name != "BLOCK") "In contacts" else "Not trusted"
         android.util.Log.i(
             "PandoraVoip",
-            "decision pkg=${notice.packageName} callerType=$callerType caller=${notice.caller} decision=$decisionLabel",
+            "decision pkg=${notice.packageName} callerType=${callerType(notice)} caller=${notice.caller} decision=$decisionLabel",
         )
         if ((numberMatch != null || nameMatch.inContacts) && gate.name != "BLOCK") {
             AlertPoster.postVoipInContacts(context, notice.app, alertName, receipt?.receiptId)
@@ -97,6 +125,9 @@ object VoipCallHandler {
             VoipWarningOverlay.showOrNotify(context, notice.copy(caller = alertName), receipt?.receiptId)
         }
     }
+
+    private fun callerType(notice: VoipCallNotice): String =
+        if (CallRules.looksLikePhone(notice.caller) || CallRules.looksLikePhone(notice.number)) "number" else "name"
 
     private fun matchNumber(raw: String?, contacts: List<ContactNameRecord>): String? {
         val e164 = CallRules.toE164Us(raw) ?: raw ?: return null

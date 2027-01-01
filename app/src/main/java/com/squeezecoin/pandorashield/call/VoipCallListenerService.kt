@@ -12,19 +12,40 @@ import kotlinx.coroutines.launch
  */
 class VoipCallListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        val extras = sbn.notification.extras ?: return
-        val notice = VoipCallParser.parse(
-            packageName = sbn.packageName ?: return,
+        val extras = sbn.notification.extras
+        val pkg = sbn.packageName ?: return
+        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+        val template = extras?.getString(Notification.EXTRA_TEMPLATE)
+        val callStyle = VoipCallParser.isCallStyleTemplate(template)
+        val parsed = VoipCallParser.parse(
+            packageName = pkg,
             category = sbn.notification.category,
-            title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
-            text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
-            subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
-        ) ?: return
+            title = title,
+            text = text,
+            subText = subText,
+            callStyle = callStyle,
+        )
+        val notice = parsed ?: if (
+            VoipCallParser.isKnownPackage(pkg) &&
+            (sbn.notification.category.equals("call", true) || callStyle)
+        ) {
+            VoipCallParser.fallback(pkg, title, text, subText)
+        } else {
+            return
+        }
         PandoraApp.instance.appScope.launch {
             try {
                 VoipCallHandler.handle(this@VoipCallListenerService, sbn.key ?: sbn.id.toString(), notice)
             } catch (error: Exception) {
                 com.squeezecoin.pandorashield.engine.ShieldLog.e("VoIP notification handling failed", error)
+                com.squeezecoin.pandorashield.notify.AlertPoster.postVoipWarning(
+                    this@VoipCallListenerService,
+                    notice.app,
+                    notice.caller.ifBlank { "Unknown" },
+                    null,
+                )
             }
         }
     }

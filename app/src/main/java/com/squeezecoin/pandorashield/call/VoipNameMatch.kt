@@ -48,10 +48,11 @@ object VoipNameMatch {
         notificationText: String?,
         contacts: List<ContactNameRecord>,
     ): VoipNameDecision {
-        if (generic(caller)) {
+        val cleaned = VoipCallParser.usableCaller(caller) ?: caller
+        if (generic(cleaned)) {
             return VoipNameDecision(false, null, "Caller name is missing or generic.")
         }
-        val key = normalize(caller)
+        val key = normalize(cleaned)
         val hits = contacts.filter { normalize(it.displayName) == key }
         val ids = hits.map { it.contactId }.toSet()
         if (ids.isEmpty()) return VoipNameDecision(false, null, "No contact has that display name.")

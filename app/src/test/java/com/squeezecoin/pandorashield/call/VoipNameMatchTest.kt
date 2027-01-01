@@ -54,4 +54,12 @@ class VoipNameMatchTest {
         val decision = VoipNameMatch.decide("Carlos Rivera", "Incoming call +1 415 555 0100", listOf(carlos))
         assertThat(decision.inContacts).isTrue()
     }
+
+    @Test
+    fun discordAndTelegramWrappersStillMatchTheContact() {
+        assertThat(VoipNameMatch.decide("Carlos Rivera is calling", "Incoming call", listOf(carlos)).inContacts).isTrue()
+        assertThat(VoipNameMatch.decide("Incoming call from Carlos Rivera", null, listOf(carlos)).inContacts).isTrue()
+        assertThat(CallAlert.voipBody("Telegram", "Carlos Rivera")).isEqualTo("Telegram · Carlos Rivera")
+        assertThat(CallAlert.voipBody("Discord", "Carlos Rivera")).isEqualTo("Discord · Carlos Rivera")
+    }
 }

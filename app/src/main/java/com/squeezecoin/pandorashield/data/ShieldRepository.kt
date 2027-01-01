@@ -16,17 +16,10 @@ import com.squeezecoin.pandorashield.engine.ScanResult
 import com.squeezecoin.pandorashield.engine.TokenVitalsClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-
-data class DashboardCounts(
-    val domainsBlocked: Long = 0,
-    val linksScanned: Long = 0,
-    val callsScreened: Long = 0,
-    val casChecked: Long = 0,
-)
 
 class ShieldRepository(private val context: Context) {
     private val db = AppDatabase.get(context)
@@ -38,15 +31,7 @@ class ShieldRepository(private val context: Context) {
     val blockedNumbers: Flow<List<UserNumber>> = db.numbers().observe("block")
     val allowedNumbers: Flow<List<UserNumber>> = db.numbers().observe("allow")
 
-    val counts: Flow<DashboardCounts> = db.counters().observe().combine(settings.flow) { rows, _ ->
-        val map = rows.associate { it.key to it.value }
-        DashboardCounts(
-            domainsBlocked = map["domains_blocked"] ?: 0,
-            linksScanned = map["links_scanned"] ?: 0,
-            callsScreened = map["calls_screened"] ?: 0,
-            casChecked = map["cas_checked"] ?: 0,
-        )
-    }
+    val counts: Flow<DashboardCounts> = receipts.map { rows -> HomeStats.counts(rows) }
 
     suspend fun seedBlocklistIfNeeded() = withContext(Dispatchers.IO) {
         if (db.blocked().count() > 0) return@withContext
@@ -113,11 +98,12 @@ class ShieldRepository(private val context: Context) {
         localOnly: Boolean = false,
         sourceKind: String = sourceKindFor(kind),
         dedupeKey: String? = null,
+        packageName: String? = null,
     ): Pair<ScanResult, ReceiptEntity> =
         withContext(Dispatchers.IO) {
             val eng = if (localOnly) localEngine() else engine()
             val scanned = eng.scanText(text, kind)
-            val stored = store(scanned, eng, sourceKind, dedupeKey)
+            val stored = store(scanned, eng, sourceKind, dedupeKey, packageName)
             bump(kind)
             scanned.copy(receiptId = stored.receiptId, receiptHash = stored.hash, receiptJson = stored.json) to stored
         }
@@ -181,9 +167,14 @@ class ShieldRepository(private val context: Context) {
         return result to stored
     }
 
-    suspend fun storeCall(result: ScanResult, sourceKind: String = "PSTN_CALL", dedupeKey: String? = null): ReceiptEntity {
+    suspend fun storeCall(
+        result: ScanResult,
+        sourceKind: String = "PSTN_CALL",
+        dedupeKey: String? = null,
+        packageName: String? = null,
+    ): ReceiptEntity {
         val eng = localEngine()
-        val stored = store(result, eng, sourceKind, dedupeKey)
+        val stored = store(result, eng, sourceKind, dedupeKey, packageName)
         increment("calls_screened")
         return stored
     }
@@ -232,10 +223,12 @@ class ShieldRepository(private val context: Context) {
         eng: PandoraEngine,
         sourceKind: String = sourceKindFor(result.kind),
         dedupeKey: String? = null,
+        packageName: String? = null,
     ): ReceiptEntity {
         val (json, hash) = eng.receiptFor(result)
         json.put("source_kind", sourceKind)
         json.put("flagged", result.gate.name != "PASS")
+        if (!packageName.isNullOrBlank()) json.put("package_name", packageName)
         val canonHash = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceipt(json)
         val row = ReceiptEntity(
             receiptId = json.getString("receipt_id"),
@@ -251,7 +244,7 @@ class ShieldRepository(private val context: Context) {
             flagged = result.gate.name != "PASS",
             dedupeKey = dedupeKey,
             capabilityBadge = if (sourceKind == "PSTN_CALL" || sourceKind == "DNS") "CAN_BLOCK" else "WARN_ONLY",
-            packageName = null,
+            packageName = packageName,
         )
         db.receipts().insert(row)
         return row

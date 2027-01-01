@@ -1,6 +1,7 @@
 package com.squeezecoin.pandorashield.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +61,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.squeezecoin.pandorashield.data.HomeStatKind
+import com.squeezecoin.pandorashield.data.HomeStats
 import com.squeezecoin.pandorashield.data.ReceiptEntity
 import com.squeezecoin.pandorashield.engine.ScanKind
 import com.squeezecoin.pandorashield.engine.ScanResult
@@ -89,6 +92,7 @@ fun PandoraRoot(
     vpnRunning: Boolean,
     initialScan: String? = null,
     openReceipts: Boolean = false,
+    initialReceiptId: String? = null,
 ) {
     val settings by vm.settings.collectAsState()
     if (!settings.onboardingDone) {
@@ -103,6 +107,8 @@ fun PandoraRoot(
         return
     }
     var tab by remember { mutableIntStateOf(if (openReceipts) 2 else if (initialScan != null) 1 else 0) }
+    var homeList by remember { mutableStateOf<HomeStatKind?>(null) }
+    var openReceiptId by remember { mutableStateOf(initialReceiptId) }
     Scaffold(
         containerColor = Ink,
         topBar = {
@@ -118,20 +124,29 @@ fun PandoraRoot(
         },
         bottomBar = {
             NavigationBar(containerColor = Panel) {
-                NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Default.Home, null) }, label = { Text("Home") })
-                NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.Search, null) }, label = { Text("Scan") })
-                NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.History, null) }, label = { Text("Receipts") })
-                NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Lists") })
-                NavigationBarItem(tab == 4, { tab = 4 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Settings") })
+                NavigationBarItem(tab == 0, { tab = 0; homeList = null; openReceiptId = null }, { Icon(Icons.Default.Home, null) }, label = { Text("Home") })
+                NavigationBarItem(tab == 1, { tab = 1; homeList = null; openReceiptId = null }, { Icon(Icons.Default.Search, null) }, label = { Text("Scan") })
+                NavigationBarItem(tab == 2, { tab = 2; homeList = null; openReceiptId = null }, { Icon(Icons.Default.History, null) }, label = { Text("Receipts") })
+                NavigationBarItem(tab == 3, { tab = 3; homeList = null; openReceiptId = null }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Lists") })
+                NavigationBarItem(tab == 4, { tab = 4; homeList = null; openReceiptId = null }, { Icon(Icons.Default.Settings, null) }, label = { Text("Settings") })
             }
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            when (tab) {
-                0 -> DashboardScreen(vm, vpnRunning, onToggleVpn)
-                1 -> ScanScreen(vm, initialScan)
-                2 -> ReceiptsScreen(vm)
-                3 -> ListsScreen(vm)
+            val receiptRows by vm.receipts.collectAsState()
+            val opened = receiptRows.firstOrNull { it.receiptId == openReceiptId }
+            when {
+                opened != null -> ReceiptDetailScreen(opened, onBack = { openReceiptId = null })
+                tab == 0 && homeList != null -> HomeStatListScreen(
+                    kind = homeList!!,
+                    rows = HomeStats.rows(homeList!!, receiptRows),
+                    onBack = { homeList = null },
+                    onOpen = { openReceiptId = it.receiptId },
+                )
+                tab == 0 -> DashboardScreen(vm, vpnRunning, onToggleVpn, onOpenStat = { homeList = it })
+                tab == 1 -> ScanScreen(vm, initialScan)
+                tab == 2 -> ReceiptsScreen(vm, onOpen = { openReceiptId = it.receiptId })
+                tab == 3 -> ListsScreen(vm)
                 else -> SettingsScreen(vm, onRequestContacts, onRequestNotificationAccess, onRequestCallRole, onRequestVpn, onRequestOverlay)
             }
         }
@@ -139,7 +154,12 @@ fun PandoraRoot(
 }
 
 @Composable
-private fun DashboardScreen(vm: ShieldViewModel, vpnRunning: Boolean, onToggleVpn: (Boolean) -> Unit) {
+private fun DashboardScreen(
+    vm: ShieldViewModel,
+    vpnRunning: Boolean,
+    onToggleVpn: (Boolean) -> Unit,
+    onOpenStat: (HomeStatKind) -> Unit,
+) {
     val counts by vm.counts.collectAsState()
     val settings by vm.settings.collectAsState()
     Column(
@@ -162,15 +182,16 @@ private fun DashboardScreen(vm: ShieldViewModel, vpnRunning: Boolean, onToggleVp
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            CounterCard("Domains blocked", counts.domainsBlocked, Modifier.weight(1f))
-            CounterCard("Links scanned", counts.linksScanned, Modifier.weight(1f))
+            CounterCard("Domains blocked", counts.domainsBlocked, Modifier.weight(1f)) { onOpenStat(HomeStatKind.DOMAINS) }
+            CounterCard("Links scanned", counts.linksScanned, Modifier.weight(1f)) { onOpenStat(HomeStatKind.LINKS) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            CounterCard("Calls screened", counts.callsScreened, Modifier.weight(1f))
-            CounterCard("CAs checked", counts.casChecked, Modifier.weight(1f))
+            CounterCard("Calls screened", counts.callsScreened, Modifier.weight(1f)) { onOpenStat(HomeStatKind.CALLS) }
+            CounterCard("CAs checked", counts.casChecked, Modifier.weight(1f)) { onOpenStat(HomeStatKind.CAS) }
         }
+        CounterCard("Notifications scanned", counts.notificationsScanned, Modifier.fillMaxWidth()) { onOpenStat(HomeStatKind.NOTIFICATIONS) }
         Text("Live shield telemetry", color = Lemon, fontWeight = FontWeight.SemiBold)
-        Text("DNS blocks ${counts.domainsBlocked} · notifications scanned ${counts.linksScanned} · calls screened ${counts.callsScreened} · CAs checked ${counts.casChecked}", color = Mute, fontSize = 13.sp)
+        Text("DNS blocks ${counts.domainsBlocked} · links scanned ${counts.linksScanned} · notifications scanned ${counts.notificationsScanned} · calls screened ${counts.callsScreened} · CAs checked ${counts.casChecked}", color = Mute, fontSize = 13.sp)
         LayerRow("Web & drainer blocker", settings.dnsShield && vpnRunning, "Local DNS VPN, no remote server")
         LayerRow("Link & CA scanner", settings.linkScanner, "Messages, Telegram, X, SimpleX, WhatsApp, Signal")
         LayerRow("Scam call screen", settings.callScreen, "Does not replace the dialer")
@@ -184,8 +205,12 @@ private fun DashboardScreen(vm: ShieldViewModel, vpnRunning: Boolean, onToggleVp
 }
 
 @Composable
-private fun CounterCard(label: String, value: Long, modifier: Modifier = Modifier) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
+private fun CounterCard(label: String, value: Long, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Card(
+        modifier.clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(14.dp),
+    ) {
         Column(Modifier.padding(14.dp)) {
             Text(value.toString(), color = Lemon, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             Text(label, color = Mute, fontSize = 12.sp)
@@ -218,7 +243,7 @@ private fun ScanScreen(vm: ShieldViewModel, initial: String?) {
     val counts by vm.counts.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding())) {
         Text("Paste a link, CA, transaction, or wallet address", color = Lemon, fontWeight = FontWeight.Bold)
-        Text("DNS ${counts.domainsBlocked} · links ${counts.linksScanned} · calls ${counts.callsScreened} · CAs ${counts.casChecked}", color = Mute, fontSize = 12.sp)
+        Text("DNS ${counts.domainsBlocked} · links ${counts.linksScanned} · notifications ${counts.notificationsScanned} · calls ${counts.callsScreened} · CAs ${counts.casChecked}", color = Mute, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = text,
@@ -619,7 +644,7 @@ private fun ReceiptActions(result: ScanResult, context: android.content.Context)
 }
 
 @Composable
-private fun ReceiptsScreen(vm: ShieldViewModel) {
+private fun ReceiptsScreen(vm: ShieldViewModel, onOpen: (ReceiptEntity) -> Unit = {}) {
     val rows by vm.receipts.collectAsState()
     val exported by vm.exportJson.collectAsState()
     val context = LocalContext.current
@@ -675,13 +700,13 @@ private fun ReceiptsScreen(vm: ShieldViewModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (visible.isEmpty()) Text("No receipts yet.", color = Mute)
-            visible.forEach { ReceiptRow(it) }
+            visible.forEach { ReceiptRow(it, onOpen = { onOpen(it) }) }
         }
     }
 }
 
 @Composable
-private fun ReceiptRow(row: ReceiptEntity) {
+private fun ReceiptRow(row: ReceiptEntity, onOpen: () -> Unit = {}) {
     val color = when (row.gate) {
         "BLOCK" -> BlockRed
         "HOLD", "INCOMPLETE" -> HoldAmber
@@ -690,7 +715,11 @@ private fun ReceiptRow(row: ReceiptEntity) {
     }
     val time = SimpleDateFormat("MMM d HH:mm", Locale.US).format(Date(row.createdAt))
     var open by remember { mutableStateOf(false) }
-    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(12.dp)) {
+    Card(
+        Modifier.clickable(onClick = onOpen),
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(12.dp),
+    ) {
         Column(Modifier.padding(12.dp)) {
             val badge = when (row.sourceKind) {
                 "PSTN_CALL" -> "TELECOM · CAN BLOCK"
@@ -862,5 +891,88 @@ private fun OnboardingScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeStatListScreen(
+    kind: HomeStatKind,
+    rows: List<ReceiptEntity>,
+    onBack: () -> Unit,
+    onOpen: (ReceiptEntity) -> Unit,
+) {
+    Column(Modifier.fillMaxSize().padding(screenScrollPadding())) {
+        TextButton(onClick = onBack) { Text("Back", color = Lemon) }
+        Text(HomeStats.title(kind), color = Lemon, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Text("${rows.size} counted", color = Mute, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (rows.isEmpty()) Text(HomeStats.emptyState(kind), color = Mute)
+            rows.forEach { row ->
+                HomeStatRow(kind, row, onOpen = { onOpen(row) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeStatRow(kind: HomeStatKind, row: ReceiptEntity, onOpen: () -> Unit) {
+    val time = SimpleDateFormat("MMM d HH:mm", Locale.US).format(Date(row.createdAt))
+    val verdictColor = when (row.gate) {
+        "BLOCK" -> BlockRed
+        "HOLD", "INCOMPLETE" -> HoldAmber
+        else -> PassGreen
+    }
+    Card(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            when (kind) {
+                HomeStatKind.LINKS -> {
+                    Text(row.subject, color = Cream, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                    Text("${HomeStats.sourceApp(row)} · $time", color = Mute, fontSize = 12.sp)
+                    Text(row.gate, color = verdictColor, fontWeight = FontWeight.Bold)
+                }
+                HomeStatKind.NOTIFICATIONS -> {
+                    Text(HomeStats.sourceApp(row), color = Cream, fontWeight = FontWeight.SemiBold)
+                    Text(if (HomeStats.isNotificationLog(row)) "No link found" else row.subject, color = Mute, fontSize = 12.sp)
+                    Text("$time · ${row.gate}", color = verdictColor, fontSize = 12.sp)
+                }
+                HomeStatKind.CALLS -> {
+                    Text(HomeStats.callWho(row), color = Cream, fontWeight = FontWeight.SemiBold)
+                    val label = HomeStats.callLabel(row)
+                    Text(label, color = if (label == "Not trusted") BlockRed else PassGreen, fontWeight = FontWeight.Bold)
+                    Text(time, color = Mute, fontSize = 12.sp)
+                }
+                HomeStatKind.DOMAINS -> {
+                    Text(row.subject, color = Cream, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                    Text("$time · ${row.gate}", color = verdictColor, fontSize = 12.sp)
+                }
+                HomeStatKind.CAS -> {
+                    Text(row.subject, color = Cream, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                    Text("$time · ${row.gate}", color = verdictColor, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReceiptDetailScreen(row: ReceiptEntity, onBack: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("Back", color = Lemon) }
+        Text("Receipt", color = Lemon, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        ReceiptRow(row)
+        Text(row.reason, color = Cream, fontSize = 13.sp)
+        Text(row.hash, color = Mute, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+        Text(row.json, color = Mute, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
     }
 }

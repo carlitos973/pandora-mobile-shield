@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
     private var vpnRunning by mutableStateOf(false)
     private var pendingScan: String? = null
     private var openReceipts by mutableStateOf(false)
+    private var openReceiptId by mutableStateOf<String?>(null)
 
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val contactsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -40,6 +41,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         pendingScan = intent.getStringExtra("scan_text") ?: extractShare(intent)
         openReceipts = intent.getStringExtra("open") == "receipts"
+        openReceiptId = intent.getStringExtra("receipt_id")
         setContent {
             PandoraTheme {
                 PandoraRoot(
@@ -54,6 +56,7 @@ class MainActivity : ComponentActivity() {
                     vpnRunning = vpnRunning,
                     initialScan = pendingScan,
                     openReceipts = openReceipts,
+                    initialReceiptId = openReceiptId,
                 )
             }
         }
@@ -70,6 +73,8 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         val text = intent.getStringExtra("scan_text") ?: extractShare(intent)
         if (!text.isNullOrBlank()) vm.scan(text, ScanKind.SHARE)
+        intent.getStringExtra("receipt_id")?.let { openReceiptId = it }
+        if (intent.getStringExtra("open") == "receipts") openReceipts = true
     }
 
     private fun maybeClipboardCheck() {

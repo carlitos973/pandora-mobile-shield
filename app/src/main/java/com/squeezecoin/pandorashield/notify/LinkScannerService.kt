@@ -22,6 +22,7 @@ class LinkScannerService : NotificationListenerService() {
         if (pkg == packageName) return
         val extras = sbn.notification.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val body = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         val text = buildString {
             extras?.getCharSequence(Notification.EXTRA_TEXT)?.let { append(it).append('\n') }
             extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.let { append(it).append('\n') }
@@ -33,16 +34,26 @@ class LinkScannerService : NotificationListenerService() {
         val template = extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
         val callStyle = VoipCallParser.isCallStyleTemplate(template)
         val callPerson = callPersonName(extras)
-        val voip = VoipCallParser.parse(
+        val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+        val parsed = VoipCallParser.parse(
             pkg,
             sbn.notification.category,
             title,
-            text,
+            body ?: text,
+            subText = subText,
             callStyle = callStyle,
             callPerson = callPerson,
         )
-        if (VoipCallParser.PACKAGES.keys.any { pkg == it || pkg.startsWith("$it.") } &&
-            (sbn.notification.category.equals("call", true) || callStyle)
+        val callNotification = VoipCallParser.isKnownPackage(pkg) &&
+            (sbn.notification.category.equals("call", true) || callStyle) &&
+            !VoipCallParser.looksMissed(listOfNotNull(title, body, text, subText).joinToString(" "))
+        val voip = parsed ?: if (callNotification) {
+            VoipCallParser.fallback(pkg, title, body ?: text, subText, callPerson)
+        } else {
+            null
+        }
+        if (VoipCallParser.isKnownPackage(pkg) &&
+            (sbn.notification.category.equals("call", true) || callStyle || voip != null)
         ) {
             android.util.Log.i(
                 "PandoraVoip",
@@ -52,13 +63,13 @@ class LinkScannerService : NotificationListenerService() {
         val app = PandoraApp.instance
         app.appScope.launch {
           try {
-            val settings = app.repo.settings.current()
-            if (!settings.shieldEnabled) return@launch
-            if (voip != null && settings.callScreen && settings.voipWarnings) {
+            if (voip != null) {
                 val callKey = sbn.tag ?: extras?.getString("android.call.key") ?: sbn.key ?: sbn.id.toString()
                 VoipCallHandler.handle(this@LinkScannerService, callKey, voip)
                 return@launch
             }
+            val settings = app.repo.settings.current()
+            if (!settings.shieldEnabled) return@launch
             if (app.repo.receiptsSeen(dedupe)) return@launch
             if (!settings.linkScanner) {
                 app.repo.storeNotificationLog(pkg, sbn.postTime, sbn.notification.category, textHash, dedupe, title, text)
@@ -76,6 +87,7 @@ class LinkScannerService : NotificationListenerService() {
                 localOnly = false,
                 sourceKind = "NOTIFY_ALL",
                 dedupeKey = dedupe,
+                packageName = pkg,
             )
             val watch = result.flags.any { it.code == "blocked_domain" || it.level == "red" }
             if (result.gate != GateVerdict.PASS || watch) {
@@ -83,6 +95,9 @@ class LinkScannerService : NotificationListenerService() {
             }
           } catch (error: Exception) {
             com.squeezecoin.pandorashield.engine.ShieldLog.e("Notification scan failed", error)
+            if (voip != null) {
+                AlertPoster.postVoipWarning(this@LinkScannerService, voip.app, voip.caller.ifBlank { "Unknown" }, null)
+            }
           }
         }
     }
