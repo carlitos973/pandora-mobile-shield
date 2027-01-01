@@ -27,6 +27,8 @@ data class VoipNotificationFacts(
     val messagingTexts: List<String> = emptyList(),
     val callStyle: Boolean = false,
     val ongoing: Boolean = false,
+    val titleBig: String? = null,
+    val conversationName: String? = null,
 )
 
 data class VoipParseDecision(
@@ -117,7 +119,9 @@ object VoipCallParser {
         if (CallStatusFilter.isStatusNotification(facts.title, facts.text, facts.subText, facts.callPerson)) {
             return VoipParseDecision(null, "status banner")
         }
-        val missed = looksMissed(blob)
+        val missedText = looksMissed(blob)
+        val ringing = isRinging(facts, callStyle, ongoing) && !missedText
+        val missed = missedText && !ringing
         val channelCall = facts.channelId.orEmpty().contains("call", ignoreCase = true)
         val signal = facts.category.equals("call", true) ||
             callStyle ||
@@ -125,7 +129,8 @@ object VoipCallParser {
             facts.hasFullScreenIntent ||
             (ongoing && callStyle) ||
             looksIncoming(blob) ||
-            missed
+            missed ||
+            ringing
         if (!signal) return VoipParseDecision(null, "not a call notification")
         if (known == null && !facts.category.equals("call", true) && !callStyle && !facts.hasFullScreenIntent) {
             return VoipParseDecision(null, "unknown package")
@@ -134,9 +139,10 @@ object VoipCallParser {
             return VoipParseDecision(null, "system dialer excluded")
         }
         val app = known ?: facts.packageName
-        val notice = notice(facts, app, missed && !looksIncoming(blob))
+        val notice = notice(facts, app, missed)
         val reason = when {
-            missed && !looksIncoming(blob) -> "missed-call fallback"
+            missed -> "missed-call fallback"
+            ringing -> "ringing"
             channelCall -> "channel id contains call"
             facts.hasFullScreenIntent -> "fullScreenIntent"
             callStyle -> "CallStyle"
@@ -192,6 +198,32 @@ object VoipCallParser {
         return t == "incoming call" || t == "calling..." || t == "calling…" || t.contains("calling...")
     }
 
+    fun isRinging(facts: VoipNotificationFacts, callStyle: Boolean = facts.callStyle, ongoing: Boolean = facts.ongoing): Boolean {
+        if (looksMissed(listOfNotNull(facts.title, facts.text, facts.ticker).joinToString(" "))) return false
+        return facts.category.equals("call", true) ||
+            facts.hasFullScreenIntent ||
+            ongoing ||
+            callStyle ||
+            facts.channelId.orEmpty().contains("call", ignoreCase = true)
+    }
+
+    fun isAppLabel(raw: String?, app: String? = null): Boolean {
+        val value = raw?.trim().orEmpty()
+        if (value.isEmpty()) return false
+        if (app != null && value.equals(app, ignoreCase = true)) return true
+        return PACKAGES.values.any { value.equals(it, ignoreCase = true) } ||
+            value.equals("Telegram", true) ||
+            value.equals("WhatsApp", true)
+    }
+
+    fun weakCaller(raw: String?, app: String? = null): Boolean {
+        val value = raw?.trim().orEmpty()
+        return value.isEmpty() ||
+            value.equals("unknown", true) ||
+            value.equals(UNKNOWN_CALLER, true) ||
+            isAppLabel(value, app)
+    }
+
     fun stripCaller(raw: String?): String {
         var value = raw?.trim().orEmpty()
         if (value.isEmpty()) return ""
@@ -200,13 +232,24 @@ object VoipCallParser {
             "incoming voice call from ",
             "incoming call from ",
             "incoming call: ",
+            "incoming call ",
+            "voice call from ",
+            "video call from ",
+            "telegram: ",
+            "telegram · ",
             "call from ",
         )
         val suffixes = listOf(
             " is calling you",
             " is calling",
             " calling you",
+            " calling…",
+            " calling...",
             " is ringing",
+            " ringing",
+            " incoming call",
+            " voice call",
+            " video call",
         )
         var changed = true
         while (changed) {
@@ -228,18 +271,46 @@ object VoipCallParser {
                 }
             }
         }
+        val drop = setOf("incoming call", "voice call", "video call", "ringing", "calling", "calling…", "calling...", "telegram")
+        if (value.lowercase() in drop) return ""
         return value.trim(' ', '·', '-', ':')
     }
 
-    fun usableCaller(raw: String?): String? {
+    fun usableCaller(raw: String?, app: String? = null): String? {
         val stripped = stripCaller(raw)
         if (stripped.isBlank()) return null
+        if (isAppLabel(stripped, app)) return null
         if (com.squeezecoin.pandorashield.engine.CallRules.looksLikePhone(stripped)) return stripped
         if (VoipNameMatch.generic(stripped)) return null
         if (looksMissedFallback(stripped) || looksIncoming(stripped) || looksMissed(stripped)) return null
         if (CallStatusFilter.isStatusText(stripped)) return null
         if (stripped.startsWith("ndid_", ignoreCase = true)) return null
         return stripped
+    }
+
+    fun callerCandidates(facts: VoipNotificationFacts, app: String): List<Pair<String, String?>> {
+        val remoteLines = facts.remoteText.orEmpty().lines()
+        return listOf(
+            "android.title" to facts.title,
+            "android.title.big" to facts.titleBig,
+            "android.text" to facts.text,
+            "android.callPerson" to facts.callPerson,
+            "android.people.list" to facts.people.firstOrNull(),
+            "remoteViews" to remoteLines.firstOrNull { usableCaller(it, app) != null },
+            "tickerText" to facts.ticker,
+            "conversation" to facts.conversationName,
+            "shortcut" to facts.shortcutLabel,
+        )
+    }
+
+    fun resolveCaller(facts: VoipNotificationFacts, app: String): String {
+        callerCandidates(facts, app).forEach { (_, raw) ->
+            usableCaller(raw, app)?.let { return it }
+        }
+        facts.people.forEach { usableCaller(it, app)?.let { name -> return name } }
+        facts.remoteText.orEmpty().lines().forEach { usableCaller(it, app)?.let { name -> return name } }
+        extractNumber(blob(facts))?.let { return it }
+        return UNKNOWN_CALLER
     }
 
     fun extractNumber(text: String): String? {
@@ -259,6 +330,7 @@ object VoipCallParser {
         listOfNotNull(
             facts.callPerson,
             facts.title,
+            facts.titleBig,
             facts.text,
             facts.subText,
             facts.remoteText,
@@ -266,6 +338,8 @@ object VoipCallParser {
             facts.shortcutLabel,
             facts.people.joinToString(" ").ifBlank { null },
             facts.messagingTexts.joinToString(" ").ifBlank { null },
+            facts.conversationName,
+            facts.titleBig,
         ).joinToString(" ")
 
     private fun notice(facts: VoipNotificationFacts, app: String, missed: Boolean): VoipCallNotice {
@@ -273,19 +347,7 @@ object VoipCallParser {
         val number = extractNumber(blob)
             ?: facts.title?.takeIf { com.squeezecoin.pandorashield.engine.CallRules.looksLikePhone(it) }
                 ?.let { com.squeezecoin.pandorashield.engine.CallRules.toE164Us(it) ?: it }
-        val remoteLines = facts.remoteText.orEmpty().lines()
-        val caller = usableCaller(facts.callPerson)
-            ?: facts.people.firstNotNullOfOrNull { usableCaller(it) }
-            ?: usableCaller(facts.title)
-            ?: usableCaller(facts.text)
-            ?: facts.messagingTexts.firstNotNullOfOrNull { usableCaller(it) }
-            ?: remoteLines.firstNotNullOfOrNull { usableCaller(it) }
-            ?: usableCaller(facts.remoteText)
-            ?: usableCaller(facts.subText)
-            ?: usableCaller(facts.ticker)
-            ?: shortcutCaller(null, facts.shortcutLabel)
-            ?: number
-            ?: UNKNOWN_CALLER
+        val caller = resolveCaller(facts, app).let { if (it == UNKNOWN_CALLER && number != null) number else it }
         return VoipCallNotice(app, caller, number, true, facts.packageName, missed)
     }
 }

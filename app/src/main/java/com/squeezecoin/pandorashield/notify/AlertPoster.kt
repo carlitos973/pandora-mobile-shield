@@ -22,7 +22,7 @@ object AlertPoster {
         post(context, title, body, result.gate, receiptId, headsUp = true, bigText = true)
     }
 
-    fun postVoipWarning(context: Context, app: String, caller: String, receiptId: String?) {
+    fun postVoipWarning(context: Context, app: String, caller: String, receiptId: String?, notifyId: Int? = null) {
         post(
             context,
             CallAlert.NOT_TRUSTED,
@@ -31,22 +31,24 @@ object AlertPoster {
             receiptId,
             headsUp = true,
             bigText = false,
+            notifyId = notifyId,
         )
     }
 
-    fun postVoipMissed(context: Context, app: String, caller: String, receiptId: String?) {
+    fun postVoipMissed(context: Context, app: String, caller: String, receiptId: String?, notifyId: Int? = null) {
         post(
             context,
-            "$app missed call",
+            CallAlert.voipTitle(missed = true, inContacts = false, app = app),
             CallAlert.voipBody(app, caller),
             GateVerdict.BLOCK,
             receiptId,
             headsUp = true,
             bigText = false,
+            notifyId = notifyId,
         )
     }
 
-    fun postVoipInContacts(context: Context, app: String, caller: String, receiptId: String?) {
+    fun postVoipInContacts(context: Context, app: String, caller: String, receiptId: String?, notifyId: Int? = null) {
         post(
             context,
             CallAlert.IN_CONTACTS,
@@ -55,6 +57,7 @@ object AlertPoster {
             receiptId,
             headsUp = false,
             bigText = false,
+            notifyId = notifyId,
         )
     }
 
@@ -85,6 +88,7 @@ object AlertPoster {
         receiptId: String?,
         headsUp: Boolean,
         bigText: Boolean,
+        notifyId: Int? = null,
     ) {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -109,17 +113,29 @@ object AlertPoster {
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(if (headsUp) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
-            .setCategory(if (headsUp) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_STATUS)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setAutoCancel(true)
+            .setOngoing(false)
+            .setTimeoutAfter(com.squeezecoin.pandorashield.call.VoipAlertPolicy.TIMEOUT_MS)
             .setContentIntent(pi)
             .setColor(color)
             .setOnlyAlertOnce(true)
+            .setFullScreenIntent(null, false)
         if (bigText) builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
-        if (headsUp) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+        if (headsUp) {
+            builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+        }
         try {
-            NotificationManagerCompat.from(context).notify(ids.incrementAndGet(), builder.build())
+            NotificationManagerCompat.from(context).notify(notifyId ?: ids.incrementAndGet(), builder.build())
         } catch (_: SecurityException) {
             // POST_NOTIFICATIONS not granted yet.
+        }
+    }
+
+    fun cancel(context: Context, notifyId: Int) {
+        try {
+            NotificationManagerCompat.from(context).cancel(notifyId)
+        } catch (_: Exception) {
         }
     }
 }

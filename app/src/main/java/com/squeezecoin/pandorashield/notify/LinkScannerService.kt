@@ -11,7 +11,9 @@ import com.squeezecoin.pandorashield.call.CallStatusFilter
 import com.squeezecoin.pandorashield.call.VoipCallHandler
 import com.squeezecoin.pandorashield.call.VoipCallParser
 import com.squeezecoin.pandorashield.call.VoipNotificationFacts
+import com.squeezecoin.pandorashield.call.VoipConversationCache
 import com.squeezecoin.pandorashield.call.VoipRingMonitor
+import com.squeezecoin.pandorashield.call.VoipRingSession
 import com.squeezecoin.pandorashield.engine.Extractor
 import com.squeezecoin.pandorashield.engine.GateVerdict
 import com.squeezecoin.pandorashield.engine.ScanKind
@@ -31,6 +33,7 @@ class LinkScannerService : NotificationListenerService() {
         if (pkg == packageName) return
         val extras = sbn.notification.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val titleBig = extras?.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
         val body = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         val text = buildString {
             extras?.getCharSequence(Notification.EXTRA_TEXT)?.let { append(it).append('\n') }
@@ -70,13 +73,24 @@ class LinkScannerService : NotificationListenerService() {
             messagingTexts = messagingTexts(extras),
             callStyle = callStyle,
             ongoing = (sbn.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0,
+            titleBig = titleBig,
+            conversationName = VoipConversationCache.latest(pkg),
         )
+        if (VoipCallParser.isKnownPackage(pkg) && factsCall(facts).not()) {
+            val conversation = extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+                ?: messagingSenders(extras).firstOrNull()
+                ?: title
+            VoipConversationCache.remember(pkg, conversation)
+        }
         val decision = VoipCallParser.decide(facts)
         val voip = decision.notice
         if (VoipCallParser.isKnownPackage(pkg) || VoipCallParser.isSystemDialer(pkg)) {
             VoipRingMonitor.noteVoipPackage(pkg)
             if (BuildConfig.DEBUG) {
                 android.util.Log.i("PandoraVoip", debugLine(sbn, facts, remoteText, decision.reason, voip?.caller))
+                VoipCallParser.callerCandidates(facts, voip?.app ?: VoipCallParser.appName(pkg).orEmpty()).forEach { (source, raw) ->
+                    android.util.Log.i("PandoraVoip", "candidate pkg=$pkg source=$source value=${raw.orEmpty().take(80)}")
+                }
             }
         }
         val statusBanner = CallStatusFilter.isStatusNotification(title, body ?: text, subText, callPerson)
@@ -85,7 +99,7 @@ class LinkScannerService : NotificationListenerService() {
           try {
             if (statusBanner || VoipCallParser.isSystemDialer(pkg)) return@launch
             if (voip != null) {
-                val callKey = sbn.tag ?: extras?.getString("android.call.key") ?: sbn.key ?: sbn.id.toString()
+                val callKey = sbn.key ?: sbn.id.toString()
                 VoipCallHandler.handle(this@LinkScannerService, callKey, voip)
                 return@launch
             }
@@ -120,6 +134,37 @@ class LinkScannerService : NotificationListenerService() {
                 AlertPoster.postVoipWarning(this@LinkScannerService, voip.app, voip.caller.ifBlank { VoipCallParser.UNKNOWN_CALLER }, null)
             }
           }
+        }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        val pkg = sbn.packageName ?: return
+        if (!VoipCallParser.isKnownPackage(pkg)) return
+        val session = VoipRingSession.current(pkg) ?: return
+        val key = sbn.key ?: sbn.id.toString()
+        if (session.key == key || session.key == sbn.id.toString() || sbn.notification.category.equals("call", true)) {
+            VoipCallHandler.endRing(this, pkg, session.key)
+        }
+    }
+
+    private fun factsCall(facts: VoipNotificationFacts): Boolean =
+        VoipCallParser.decide(facts).notice != null
+
+    private fun messagingSenders(extras: android.os.Bundle?): List<String> {
+        val messages = extras?.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return emptyList()
+        return messages.mapNotNull { item ->
+            val bundle = item as? android.os.Bundle ?: return@mapNotNull null
+            val sender = if (Build.VERSION.SDK_INT >= 28) {
+                val person = if (Build.VERSION.SDK_INT >= 33) {
+                    bundle.getParcelable("sender_person", Person::class.java)
+                } else {
+                    @Suppress("DEPRECATION") bundle.getParcelable("sender_person") as? Person
+                }
+                person?.name?.toString()
+            } else {
+                null
+            }
+            sender ?: bundle.getCharSequence("sender")?.toString()
         }
     }
 

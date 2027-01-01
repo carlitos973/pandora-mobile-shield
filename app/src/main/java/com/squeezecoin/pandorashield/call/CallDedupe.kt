@@ -42,12 +42,30 @@ object CallDedupe {
         }
     }
 
+    fun sameRingSession(a: ReceiptEntity, b: ReceiptEntity, windowMs: Long = WINDOW_MS): Boolean {
+        if (a.sourceKind != "VOIP_CALL" || b.sourceKind != "VOIP_CALL") return false
+        val pkgA = a.packageName ?: return false
+        val pkgB = b.packageName ?: return false
+        if (pkgA != pkgB) return false
+        if (kotlin.math.abs(a.createdAt - b.createdAt) > windowMs) return false
+        val app = VoipCallParser.appName(pkgA)
+        return VoipCallParser.weakCaller(a.subject, app) || VoipCallParser.weakCaller(b.subject, app)
+    }
+
     fun collapse(rows: List<ReceiptEntity>, windowMs: Long = WINDOW_MS): List<ReceiptEntity> {
         val kept = mutableListOf<ReceiptEntity>()
         rows.sortedByDescending { it.createdAt }.forEach { row ->
             val dup = isDuplicate(row.subject, row.sourceKind, row.gate, row.reason, row.createdAt, kept, windowMs)
-            if (dup == null) kept += row
+                ?: kept.firstOrNull { other -> sameRingSession(row, other, windowMs) }
+            if (dup == null) {
+                kept += row
+            } else if (VoipCallParser.weakCaller(dup.subject, dup.packageName?.let { VoipCallParser.appName(it) }) &&
+                !VoipCallParser.weakCaller(row.subject, row.packageName?.let { VoipCallParser.appName(it) })
+            ) {
+                kept.remove(dup)
+                kept += row
+            }
         }
-        return kept
+        return kept.sortedByDescending { it.createdAt }
     }
 }

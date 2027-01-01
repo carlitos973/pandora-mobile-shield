@@ -15,6 +15,12 @@ object CallAlert {
         return digits.ifEmpty { "Unknown" }
     }
 
+    fun voipTitle(missed: Boolean, inContacts: Boolean, app: String): String = when {
+        inContacts -> IN_CONTACTS
+        missed -> "$app missed call"
+        else -> NOT_TRUSTED
+    }
+
     fun voipBody(app: String, caller: String): String {
         val trimmed = caller.trim()
         val who = if (trimmed.isEmpty() || trimmed.equals("unknown", true)) "Unknown caller" else trimmed

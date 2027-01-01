@@ -22,7 +22,7 @@ class VoipDetectionPathTest {
         assertThat(decision.notice).isNotNull()
         assertThat(decision.notice!!.app).isEqualTo("Telegram")
         assertThat(decision.notice!!.caller).isEqualTo("Carlos Rivera")
-        assertThat(decision.reason).contains("channel")
+        assertThat(decision.reason).isEqualTo("ringing")
         assertThat(CallAlert.voipBody("Telegram", decision.notice!!.caller)).isEqualTo("Telegram · Carlos Rivera")
     }
 

@@ -185,11 +185,42 @@ class ShieldRepository(private val context: Context) {
             now,
             db.receipts().callRows(),
         )
-        if (duplicate != null) return duplicate
+        if (duplicate != null) {
+            if (sourceKind == "VOIP_CALL" &&
+                com.squeezecoin.pandorashield.call.VoipCallParser.weakCaller(duplicate.subject, duplicate.packageName?.let { com.squeezecoin.pandorashield.call.VoipCallParser.appName(it) }) &&
+                !com.squeezecoin.pandorashield.call.VoipCallParser.weakCaller(result.subject, packageName?.let { com.squeezecoin.pandorashield.call.VoipCallParser.appName(it) })
+            ) {
+                return updateCall(duplicate.receiptId, result, packageName)
+            }
+            return duplicate
+        }
         val eng = localEngine()
         val stored = store(result, eng, sourceKind, dedupeKey, packageName)
         increment("calls_screened")
         return stored
+    }
+
+    suspend fun updateCall(receiptId: String, result: ScanResult, packageName: String?): ReceiptEntity? = withContext(Dispatchers.IO) {
+        val existing = db.receipts().byId(receiptId) ?: return@withContext null
+        val eng = localEngine()
+        val (json, _) = eng.receiptFor(result)
+        json.put("source_kind", existing.sourceKind)
+        json.put("flagged", result.gate.name != "PASS")
+        if (!packageName.isNullOrBlank()) json.put("package_name", packageName)
+        val hash = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceipt(json)
+        val updated = existing.copy(
+            hash = hash,
+            gate = result.gate.name,
+            pandoraVerdict = result.pandoraVerdict,
+            subject = result.subject,
+            reason = result.reason,
+            headline = result.headline,
+            json = json.toString(),
+            flagged = result.gate.name != "PASS",
+            packageName = packageName ?: existing.packageName,
+        )
+        db.receipts().insert(updated)
+        updated
     }
 
     suspend fun repairCallHistory(contacts: List<com.squeezecoin.pandorashield.call.ContactNameRecord>) = withContext(Dispatchers.IO) {

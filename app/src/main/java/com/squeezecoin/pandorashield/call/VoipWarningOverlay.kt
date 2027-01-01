@@ -13,8 +13,10 @@ import android.widget.TextView
 import com.squeezecoin.pandorashield.notify.AlertPoster
 
 object VoipWarningOverlay {
+    @Volatile private var showing: TextView? = null
+    @Volatile private var host: WindowManager? = null
+
     fun showOrNotify(context: Context, notice: VoipCallNotice, receiptId: String?) {
-        val body = CallAlert.voipBody(notice.app, notice.caller)
         if (Build.VERSION.SDK_INT >= 23 && Settings.canDrawOverlays(context)) {
             Handler(Looper.getMainLooper()).post { show(context, notice, receiptId) }
         } else {
@@ -22,7 +24,19 @@ object VoipWarningOverlay {
         }
     }
 
+    fun dismiss() {
+        Handler(Looper.getMainLooper()).post {
+            val view = showing ?: return@post
+            try {
+                host?.removeView(view)
+            } catch (_: Exception) {
+            }
+            showing = null
+        }
+    }
+
     private fun show(context: Context, notice: VoipCallNotice, receiptId: String?) {
+        dismiss()
         val body = CallAlert.voipBody(notice.app, notice.caller)
         try {
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -47,12 +61,9 @@ object VoipWarningOverlay {
                 PixelFormat.TRANSLUCENT,
             ).apply { gravity = Gravity.TOP }
             wm.addView(view, params)
-            Handler(Looper.getMainLooper()).postDelayed({
-                try {
-                    wm.removeView(view)
-                } catch (_: Exception) {
-                }
-            }, 12_000)
+            showing = view
+            host = wm
+            Handler(Looper.getMainLooper()).postDelayed({ dismiss() }, 12_000)
         } catch (_: Exception) {
             AlertPoster.postVoipWarning(context, notice.app, notice.caller, receiptId)
         }

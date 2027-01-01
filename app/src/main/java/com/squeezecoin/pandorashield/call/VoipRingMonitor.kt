@@ -1,18 +1,14 @@
 package com.squeezecoin.pandorashield.call
 
 import android.content.Context
-import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.AudioPlaybackConfiguration
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.telecom.TelecomManager
 import com.squeezecoin.pandorashield.PandoraApp
 import kotlinx.coroutines.launch
 
 /**
  * Warn-only fallback when a VoIP app rings without a parseable notification.
+ * This monitor never requests audio focus and never plays sound.
  */
 object VoipRingMonitor {
     @Volatile private var started = false
@@ -20,6 +16,7 @@ object VoipRingMonitor {
     @Volatile private var lastVoipAt: Long = 0
     @Volatile private var lastParsedAt: Long = 0
     @Volatile private var lastFallbackAt: Long = 0
+    @Volatile private var ringEndedAt: Long = 0
 
     fun noteVoipPackage(packageName: String) {
         if (!VoipCallParser.isKnownPackage(packageName) || VoipCallParser.isSystemDialer(packageName)) return
@@ -31,6 +28,11 @@ object VoipRingMonitor {
         lastParsedAt = System.currentTimeMillis()
     }
 
+    fun noteRingEnded() {
+        ringEndedAt = System.currentTimeMillis()
+        lastVoipAt = 0
+    }
+
     fun start(context: Context) {
         if (started) return
         started = true
@@ -39,32 +41,13 @@ object VoipRingMonitor {
         if (Build.VERSION.SDK_INT >= 31) {
             audio.addOnModeChangedListener(app.mainExecutor) { mode ->
                 if (mode == AudioManager.MODE_RINGTONE) maybeFallback(app, "audio mode ringtone")
-            }
-        }
-        if (Build.VERSION.SDK_INT >= 26) {
-            audio.registerAudioPlaybackCallback(
-                object : AudioManager.AudioPlaybackCallback() {
-                    override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
-                        val ringing = configs.any { cfg ->
-                            cfg.audioAttributes.usage == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
-                        }
-                        if (ringing) maybeFallback(app, "ringtone playback")
+                if (mode == AudioManager.MODE_NORMAL) {
+                    lastVoipPackage?.let { pkg ->
+                        VoipCallHandler.endRing(app, pkg, null)
                     }
-                },
-                Handler(Looper.getMainLooper()),
-            )
-        }
-        Handler(Looper.getMainLooper()).post(object : Runnable {
-            override fun run() {
-                if (audio.mode == AudioManager.MODE_RINGTONE) maybeFallback(app, "audio mode ringtone")
-                try {
-                    val telecom = app.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
-                    if (telecom.isInCall && recentVoip()) maybeFallback(app, "telecom in call")
-                } catch (_: Exception) {
                 }
-                Handler(Looper.getMainLooper()).postDelayed(this, 1_000)
             }
-        })
+        }
     }
 
     private fun recentVoip(): Boolean =
@@ -72,16 +55,18 @@ object VoipRingMonitor {
 
     private fun maybeFallback(context: Context, why: String) {
         val now = System.currentTimeMillis()
+        if (now - ringEndedAt <= 15_000) return
         if (now - lastParsedAt <= 8_000) return
         if (now - lastFallbackAt <= 120_000) return
         if (!recentVoip()) return
         val pkg = lastVoipPackage ?: return
+        if (VoipRingSession.current(pkg) != null) return
         lastFallbackAt = now
         val appName = VoipCallParser.appName(pkg) ?: pkg
         android.util.Log.i("PandoraVoip", "fallback ring pkg=$pkg reason=$why caller=${VoipCallParser.UNKNOWN_CALLER}")
         val notice = VoipCallNotice(appName, VoipCallParser.UNKNOWN_CALLER, null, true, pkg, missed = false)
         PandoraApp.instance.appScope.launch {
-            VoipCallHandler.handle(context, "ring-fallback|$pkg|$now", notice)
+            VoipCallHandler.handle(context, "ring-fallback|$pkg", notice)
         }
     }
 }
