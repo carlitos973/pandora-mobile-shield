@@ -62,6 +62,23 @@ class VoipCallParserTest {
     }
 
     @Test
+    fun whatsappCallStyleNumberTitleIsAnIncomingCall() {
+        val notice = VoipCallParser.parse(
+            packageName = "com.whatsapp",
+            category = "call",
+            title = "+1 (754) 236-9166",
+            text = null,
+            callStyle = true,
+            callPerson = null,
+        )
+        assertThat(notice).isNotNull()
+        assertThat(notice!!.app).isEqualTo("WhatsApp")
+        assertThat(notice.caller).isEqualTo("+1 (754) 236-9166")
+        assertThat(com.squeezecoin.pandorashield.engine.CallRules.toE164Us(notice.caller)).isEqualTo("+17542369166")
+        assertThat(VoipCallParser.isCallStyleTemplate("android.app.Notification\$CallStyle")).isTrue()
+    }
+
+    @Test
     fun callStyleFromAnUnknownPackageIsDetected() {
         val notice = VoipCallParser.parse("com.example.voip", null, "Pat", "Incoming call", callStyle = true)
         assertThat(notice).isNotNull()

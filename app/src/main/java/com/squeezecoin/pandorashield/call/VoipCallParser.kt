@@ -35,18 +35,27 @@ object VoipCallParser {
         text: String?,
         subText: String? = null,
         callStyle: Boolean = false,
+        callPerson: String? = null,
     ): VoipCallNotice? {
         val known = PACKAGES.entries.firstOrNull { packageName == it.key || packageName.startsWith("${it.key}.") }?.value
-        val blob = listOfNotNull(title, text, subText).joinToString(" ")
-        val incoming = category.equals("call", true) || callStyle || looksIncoming(blob)
+        val blob = listOfNotNull(callPerson, title, text, subText).joinToString(" ")
+        val incoming = category.equals("call", true) || callStyle || looksIncoming(blob) ||
+            (known != null && category.equals("call", true))
         if (!incoming) return null
         if (known == null && !category.equals("call", true) && !callStyle) return null
         val app = known ?: packageName
-        val number = extractNumber(blob)
-        val caller = title?.trim()?.takeIf { it.isNotBlank() && !looksIncoming(it) }
+        val number = extractNumber(blob) ?: title?.takeIf { com.squeezecoin.pandorashield.engine.CallRules.looksLikePhone(it) }
+            ?.let { com.squeezecoin.pandorashield.engine.CallRules.toE164Us(it) ?: it }
+        val caller = callPerson?.trim()?.takeIf { it.isNotBlank() && !looksIncoming(it) }
+            ?: title?.trim()?.takeIf { it.isNotBlank() && !looksIncoming(it) }
             ?: number
             ?: "unknown"
         return VoipCallNotice(app, caller, number, true, packageName)
+    }
+
+    fun isCallStyleTemplate(template: String?): Boolean {
+        val value = template.orEmpty()
+        return value.endsWith("CallStyle") || value.contains("CallStyle")
     }
 
     fun looksIncoming(text: String): Boolean {

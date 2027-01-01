@@ -104,6 +104,25 @@ object CallRules {
 
     fun trusted(decision: CallDecision): Boolean = decision.gate == GateVerdict.PASS
 
+    fun toE164Us(number: String?): String? {
+        if (number.isNullOrBlank()) return null
+        val digits = digits(number)
+        return when {
+            digits.length == 10 -> "+1$digits"
+            digits.length == 11 && digits.startsWith("1") -> "+$digits"
+            number.trim().startsWith("+") && digits.length >= 8 -> "+$digits"
+            else -> null
+        }
+    }
+
+    fun looksLikePhone(value: String?): Boolean {
+        if (value.isNullOrBlank()) return false
+        val digits = digits(value)
+        if (digits.length < 7) return false
+        val stripped = value.filter { !it.isWhitespace() && it != '-' && it != '(' && it != ')' && it != '.' && it != '+' }
+        return stripped.all { it.isDigit() } && digits.length >= 7
+    }
+
     fun normalizeNumber(number: String?): String {
         if (number.isNullOrBlank()) return ""
         val trimmed = number.trim()

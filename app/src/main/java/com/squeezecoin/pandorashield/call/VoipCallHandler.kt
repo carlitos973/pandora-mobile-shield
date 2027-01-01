@@ -18,15 +18,25 @@ object VoipCallHandler {
         if (!seen.add(key)) return
         val app = PandoraApp.instance
         val settings = app.repo.settings.current()
-        if (!settings.shieldEnabled || !settings.callScreen || !settings.voipWarnings) return
-        val nameMatch = if (settings.matchVoipNames) {
+        if (!settings.shieldEnabled || !settings.callScreen || !settings.voipWarnings) {
+            android.util.Log.i("PandoraVoip", "skip pkg=${notice.packageName} shield=${settings.shieldEnabled} calls=${settings.callScreen} voip=${settings.voipWarnings}")
+            AlertPoster.postVoipWarning(context, notice.app, notice.caller, null)
+            return
+        }
+        val callerIsNumber = CallRules.looksLikePhone(notice.caller) || CallRules.looksLikePhone(notice.number)
+        val numberMatch = if (settings.matchVoipNames && callerIsNumber) {
+            matchNumber(notice.number ?: notice.caller, ContactNameCache.snapshot())
+        } else {
+            null
+        }
+        val nameMatch = if (settings.matchVoipNames && numberMatch == null && !CallRules.looksLikePhone(notice.caller)) {
             VoipNameMatch.decide(notice.caller, listOfNotNull(notice.caller, notice.number).joinToString(" "), ContactNameCache.snapshot())
         } else {
-            VoipNameDecision(false, null, "VoIP name matching is off.")
+            VoipNameDecision(false, null, if (numberMatch != null) "Matched by number." else "VoIP name matching is off.")
         }
         val contacts = ContactNameCache.snapshot().flatMap { it.numbers }
         val subject = notice.number ?: notice.caller
-        val inContacts = nameMatch.inContacts || (notice.number != null && contacts.any { CallRules.numbersMatch(notice.number, it) })
+        val inContacts = numberMatch != null || nameMatch.inContacts || (notice.number != null && contacts.any { CallRules.numbersMatch(notice.number, it) })
         val decision = CallRules.decide(
             number = notice.number ?: if (notice.caller.equals("unknown", true)) "unknown" else notice.caller,
             verificationStatus = null,
@@ -39,7 +49,7 @@ object VoipCallHandler {
         )
         val gate = when {
             decision.gate.name == "BLOCK" -> decision.gate
-            nameMatch.inContacts -> com.squeezecoin.pandorashield.engine.GateVerdict.PASS
+            numberMatch != null || nameMatch.inContacts -> com.squeezecoin.pandorashield.engine.GateVerdict.PASS
             decision.gate.name == "PASS" && inContacts && notice.number != null -> decision.gate
             else -> com.squeezecoin.pandorashield.engine.GateVerdict.HOLD
         }
@@ -47,7 +57,9 @@ object VoipCallHandler {
             append("${notice.app} call from ${notice.caller}")
             notice.number?.let { append(" ($it)") }
             append(". ")
-            if (nameMatch.inContacts) {
+            if (numberMatch != null) {
+                append("Matched by number shown by ${notice.app}. ")
+            } else if (nameMatch.inContacts) {
                 append("Matched by display name only. VoIP apps do not expose verified numbers to notification listeners. ")
             } else if (inContacts) {
                 append("Caller matches a contact. ")
@@ -71,12 +83,26 @@ object VoipCallHandler {
             flags = listOf(Flag(if (gate.name == "BLOCK") "red" else "amber", "voip_call", reason, notice.app)),
         )
         val dedup = listOf(notice.packageName.ifBlank { notice.app }, key, gate.name).joinToString("|")
-        if (app.repo.receiptsSeen(dedup)) return
-        val receipt = app.repo.storeCall(result, sourceKind = "VOIP_CALL", dedupeKey = dedup)
-        if (nameMatch.inContacts && gate.name != "BLOCK") {
-            AlertPoster.postVoipInContacts(context, notice.app, nameMatch.displayName ?: notice.caller, receipt.receiptId)
+        val receipt = if (app.repo.receiptsSeen(dedup)) null else app.repo.storeCall(result, sourceKind = "VOIP_CALL", dedupeKey = dedup)
+        val alertName = numberMatch ?: nameMatch.displayName ?: notice.caller
+        val callerType = if (callerIsNumber) "number" else "name"
+        val decisionLabel = if ((numberMatch != null || nameMatch.inContacts) && gate.name != "BLOCK") "In contacts" else "Not trusted"
+        android.util.Log.i(
+            "PandoraVoip",
+            "decision pkg=${notice.packageName} callerType=$callerType caller=${notice.caller} decision=$decisionLabel",
+        )
+        if ((numberMatch != null || nameMatch.inContacts) && gate.name != "BLOCK") {
+            AlertPoster.postVoipInContacts(context, notice.app, alertName, receipt?.receiptId)
         } else {
-            VoipWarningOverlay.showOrNotify(context, notice, receipt.receiptId)
+            VoipWarningOverlay.showOrNotify(context, notice.copy(caller = alertName), receipt?.receiptId)
         }
+    }
+
+    private fun matchNumber(raw: String?, contacts: List<ContactNameRecord>): String? {
+        val e164 = CallRules.toE164Us(raw) ?: raw ?: return null
+        val hits = contacts.filter { contact -> contact.numbers.any { CallRules.numbersMatch(e164, it) || CallRules.toE164Us(it) == CallRules.toE164Us(e164) } }
+        val ids = hits.map { it.contactId }.toSet()
+        if (ids.size != 1) return null
+        return hits.first().displayName
     }
 }

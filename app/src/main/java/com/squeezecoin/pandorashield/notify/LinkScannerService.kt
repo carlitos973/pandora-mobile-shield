@@ -31,9 +31,24 @@ class LinkScannerService : NotificationListenerService() {
         val textHash = NotificationDedupe.textHash(title, text)
         val dedupe = NotificationDedupe.key(pkg, sbn.tag, sbn.id, textHash)
         val template = extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
-        val callStyle = Build.VERSION.SDK_INT >= 31 &&
-            (template == "android.app.Notification\$CallStyle" || template.endsWith("CallStyle"))
-        val voip = VoipCallParser.parse(pkg, sbn.notification.category, title, text, callStyle = callStyle)
+        val callStyle = VoipCallParser.isCallStyleTemplate(template)
+        val callPerson = callPersonName(extras)
+        val voip = VoipCallParser.parse(
+            pkg,
+            sbn.notification.category,
+            title,
+            text,
+            callStyle = callStyle,
+            callPerson = callPerson,
+        )
+        if (VoipCallParser.PACKAGES.keys.any { pkg == it || pkg.startsWith("$it.") } &&
+            (sbn.notification.category.equals("call", true) || callStyle)
+        ) {
+            android.util.Log.i(
+                "PandoraVoip",
+                "notification pkg=$pkg id=${sbn.id} category=${sbn.notification.category} callStyle=$callStyle flags=${sbn.notification.flags} parsed=${voip != null} caller=${voip?.caller}",
+            )
+        }
         val app = PandoraApp.instance
         app.appScope.launch {
           try {
@@ -70,5 +85,19 @@ class LinkScannerService : NotificationListenerService() {
             com.squeezecoin.pandorashield.engine.ShieldLog.e("Notification scan failed", error)
           }
         }
+    }
+
+    private fun callPersonName(extras: android.os.Bundle?): String? {
+        if (extras == null) return null
+        val person = if (Build.VERSION.SDK_INT >= 33) {
+            extras.getParcelable(Notification.EXTRA_CALL_PERSON, android.app.Person::class.java)
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            @Suppress("DEPRECATION") extras.getParcelable(Notification.EXTRA_CALL_PERSON) as? android.app.Person
+        } else {
+            null
+        }
+        person?.name?.toString()?.takeIf { it.isNotBlank() }?.let { return it }
+        person?.uri?.removePrefix("tel:")?.takeIf { it.isNotBlank() }?.let { return it }
+        return extras.getCharSequence("android.callPerson")?.toString()
     }
 }

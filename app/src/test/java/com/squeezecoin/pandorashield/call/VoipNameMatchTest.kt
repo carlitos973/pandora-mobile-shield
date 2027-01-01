@@ -41,6 +41,15 @@ class VoipNameMatchTest {
     }
 
     @Test
+    fun formattedWhatsappNumberMatchesTheContact() {
+        assertThat(com.squeezecoin.pandorashield.engine.CallRules.looksLikePhone("+1 (754) 236-9166")).isTrue()
+        assertThat(com.squeezecoin.pandorashield.engine.CallRules.toE164Us("+1 (754) 236-9166")).isEqualTo("+17542369166")
+        assertThat(
+            com.squeezecoin.pandorashield.engine.CallRules.numbersMatch("+17542369166", "+1 754 236 9166"),
+        ).isTrue()
+    }
+
+    @Test
     fun matchingNotificationNumberStaysInContacts() {
         val decision = VoipNameMatch.decide("Carlos Rivera", "Incoming call +1 415 555 0100", listOf(carlos))
         assertThat(decision.inContacts).isTrue()
