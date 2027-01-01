@@ -51,6 +51,22 @@ class HomeStatsTest {
     }
 
     @Test
+    fun homeAndScanCountersMatchIncludingNotifications() {
+        val rows = listOf(
+            receipt("n1", "NOTIFY_ALL", "LINK", "PASS", "com.whatsapp", "Notification scanned", "App com.whatsapp · sender A · links none · No link found", 10),
+            receipt("l1", "NOTIFY_LINK", "LINK", "PASS", "https://squeezecoinhq.com", "Legit", "WHY: Allowlisted", 20, "com.whatsapp"),
+            receipt("c1", "VOIP_CALL", "CALL", "HOLD", "Squeeze Coin", "Not trusted", "No contact match", 30, "org.telegram.messenger"),
+        )
+        val counts = HomeStats.counts(rows)
+        val scanLine = HomeStats.counterLine(counts)
+        assertThat(counts.notificationsScanned).isEqualTo(1)
+        assertThat(scanLine).contains("notifications scanned ${counts.notificationsScanned}")
+        assertThat(scanLine).contains("links scanned ${counts.linksScanned}")
+        assertThat(scanLine).contains("calls screened ${counts.callsScreened}")
+        assertThat(scanLine).contains("Same counts as Home")
+    }
+
+    @Test
     fun emptyListsHaveCopy() {
         assertThat(HomeStats.emptyState(HomeStatKind.LINKS)).isEqualTo("No links scanned yet.")
         assertThat(HomeStats.emptyState(HomeStatKind.CALLS)).isEqualTo("No calls screened yet.")

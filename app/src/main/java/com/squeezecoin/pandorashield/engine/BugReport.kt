@@ -25,6 +25,9 @@ data class BugSendPlan(
     val subject: String,
     val body: String,
     val attachments: List<String>,
+    val mimeType: String,
+    val versionName: String,
+    val versionCode: Int,
 )
 
 object BugReportRedactor {
@@ -77,19 +80,44 @@ object BugReportBuilder {
         return BugReportRedactor.redact(raw)
     }
 
-    fun subject(title: String, versionName: String = "4o3"): String {
+    fun subject(title: String, versionName: String): String {
         val short = title.trim().ifBlank { "report" }.take(40)
-        return "Pandora bug: $short ($versionName)"
+        val version = versionName.removeSuffix("-debug")
+        return "Pandora bug: $short ($version)"
     }
 
-    fun sendPlan(title: String, body: String, reportFile: String, screenshotFile: String?): BugSendPlan {
+    fun screenshotExtension(mime: String?): String = when (mime?.lowercase()) {
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        "image/jpeg", "image/jpg" -> "jpg"
+        else -> "jpg"
+    }
+
+    fun screenshotMime(extension: String): String = when (extension.lowercase()) {
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        else -> "image/jpeg"
+    }
+
+    fun sendPlan(
+        title: String,
+        body: String,
+        reportFile: String,
+        screenshotFile: String?,
+        versionName: String,
+        versionCode: Int,
+    ): BugSendPlan {
         val attachments = listOfNotNull(reportFile, screenshotFile)
+        val mixed = attachments.size > 1
         return BugSendPlan(
-            action = if (attachments.size > 1) "android.intent.action.SEND_MULTIPLE" else "android.intent.action.SEND",
+            action = if (mixed) "android.intent.action.SEND_MULTIPLE" else "android.intent.action.SEND",
             to = RECIPIENT,
-            subject = subject(title),
+            subject = subject(title, versionName),
             body = body,
             attachments = attachments,
+            mimeType = if (mixed) "*/*" else "text/plain",
+            versionName = versionName,
+            versionCode = versionCode,
         )
     }
 }

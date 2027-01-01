@@ -39,6 +39,22 @@ class ScanCaptureTest {
     }
 
     @Test
+    fun fullResCaptureUsesFileProviderUriOnlyWhenSaved() {
+        assertThat(ScanCapture.FULL_RES_CAPTURE).isEqualTo("ocr-capture.jpg")
+        assertThat(ScanCapture.acceptFullResCapture(true, "content://com.squeezecoin.pandorashield.debug.fileprovider/bug_reports/ocr-capture.jpg")).isTrue()
+        assertThat(ScanCapture.acceptFullResCapture(false, "content://com.squeezecoin.pandorashield.debug.fileprovider/bug_reports/ocr-capture.jpg")).isFalse()
+        assertThat(ScanCapture.acceptFullResCapture(true, null)).isFalse()
+    }
+
+    @Test
+    fun emptyOrFailedOcrShowsAClearMessage() {
+        assertThat(ScanCapture.ocrMessage(emptyList(), failed = false)).isEqualTo("No CA, link or transaction found")
+        assertThat(ScanCapture.ocrMessage(emptyList(), failed = true)).isEqualTo("Could not read that photo")
+        assertThat(ScanCapture.ocrMessage(listOf(squeeze), failed = false)).isNull()
+        assertThat(ScanCapture.NO_QR_HINT).contains("No QR in frame")
+    }
+
+    @Test
     fun receiptRecordsInputSourceWithoutChangingVerdict() {
         val json = ReceiptInputSource.stamp(JSONObject().put("gate", "PASS").put("verdict", "SAFE"), "qr")
         assertThat(json.getString("input_source")).isEqualTo("qr")

@@ -41,6 +41,9 @@ object HomeStats {
         return filtered.sortedByDescending { it.createdAt }
     }
 
+    fun counterLine(counts: DashboardCounts): String =
+        "Same counts as Home · DNS blocks ${counts.domainsBlocked} · links scanned ${counts.linksScanned} · notifications scanned ${counts.notificationsScanned} · calls screened ${counts.callsScreened} · CAs checked ${counts.casChecked}"
+
     fun title(kind: HomeStatKind): String = when (kind) {
         HomeStatKind.DOMAINS -> "Domains blocked"
         HomeStatKind.LINKS -> "Links scanned"

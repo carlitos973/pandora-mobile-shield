@@ -33,10 +33,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.delay
+import java.io.File
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -71,14 +75,28 @@ fun ScanCaptureControls(
 ) {
     val context = LocalContext.current
     var showQr by remember { mutableStateOf(false) }
+    var captureMessage by remember { mutableStateOf<String?>(null) }
+    var captureUri by remember { mutableStateOf<Uri?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) ocrUri(context, uri, onHit)
+        if (uri != null) ocrUri(context, uri, onHit) { captureMessage = it }
     }
     val fallbackPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) ocrUri(context, uri, onHit)
+        if (uri != null) ocrUri(context, uri, onHit) { captureMessage = it }
     }
-    val photo = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
-        if (bitmap != null) ocrBitmap(bitmap, onHit)
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val uri = captureUri
+        if (ScanCapture.acceptFullResCapture(saved, uri?.toString()) && uri != null) {
+            ocrUri(context, uri, onHit) { captureMessage = it }
+        } else if (!saved) {
+            captureMessage = ScanCapture.OCR_FAILED
+        }
+    }
+    fun launchFullPhoto() {
+        val dir = File(context.cacheDir, "bug-reports").apply { mkdirs() }
+        val file = File(dir, ScanCapture.FULL_RES_CAPTURE)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        captureUri = uri
+        photo.launch(uri)
     }
     fun openPicker() {
         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -87,7 +105,7 @@ fun ScanCaptureControls(
         if (granted) showQr = true else openPicker()
     }
     val photoPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) photo.launch(null) else openPicker()
+        if (granted) launchFullPhoto() else openPicker()
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -110,7 +128,7 @@ fun ScanCaptureControls(
             OutlinedButton(
                 onClick = {
                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                    if (granted) photo.launch(null) else photoPermission.launch(Manifest.permission.CAMERA)
+                    if (granted) launchFullPhoto() else photoPermission.launch(Manifest.permission.CAMERA)
                 },
                 enabled = !busy,
             ) { Text("Photo", color = Lemon) }
@@ -123,6 +141,16 @@ fun ScanCaptureControls(
                 enabled = !busy,
             ) {
                 Icon(Icons.Default.PhotoLibrary, contentDescription = "Gallery or screenshot", tint = Lemon)
+            }
+        }
+        captureMessage?.let { message ->
+            Text(message, color = Cream, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = {
+                    captureMessage = null
+                    openPicker()
+                }) { Text("Try again", color = Lemon) }
+                TextButton(onClick = { captureMessage = null }) { Text("Paste instead", color = Lemon) }
             }
         }
         if (showQr) {
@@ -170,6 +198,12 @@ private fun ScanQrPreview(onDecoded: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
+    var hint by remember { mutableStateOf<String?>(null) }
+    var scanError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        delay(4_000)
+        if (hint == null) hint = ScanCapture.NO_QR_HINT
+    }
     DisposableEffect(Unit) {
         onDispose { executor.shutdown() }
     }
@@ -190,13 +224,17 @@ private fun ScanQrPreview(onDecoded: (String) -> Unit, onClose: () -> Unit) {
                             .setBarcodeFormats(Barcode.FORMAT_QR_CODE, Barcode.FORMAT_AZTEC, Barcode.FORMAT_DATA_MATRIX)
                             .build(),
                     )
-                    analysis.setAnalyzer(executor) { image -> decodeBarcode(scanner, image, onDecoded) }
+                    analysis.setAnalyzer(executor) { image ->
+                        decodeBarcode(scanner, image, onDecoded) { scanError = ScanCapture.OCR_FAILED }
+                    }
                     provider.unbindAll()
                     provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
                 }, ContextCompat.getMainExecutor(ctx))
                 previewView
             },
         )
+        hint?.let { Text(it, color = Mute, fontSize = 12.sp) }
+        scanError?.let { Text(it, color = Cream, fontSize = 12.sp) }
         TextButton(onClick = onClose) { Text("Close camera", color = Lemon) }
     }
 }
@@ -205,6 +243,7 @@ private fun decodeBarcode(
     scanner: com.google.mlkit.vision.barcode.BarcodeScanner,
     image: ImageProxy,
     onDecoded: (String) -> Unit,
+    onFailure: () -> Unit,
 ) {
     val media = image.image
     if (media == null) {
@@ -216,25 +255,39 @@ private fun decodeBarcode(
         .addOnSuccessListener { codes ->
             codes.firstOrNull()?.rawValue?.takeIf { it.isNotBlank() }?.let(onDecoded)
         }
+        .addOnFailureListener { onFailure() }
         .addOnCompleteListener { image.close() }
 }
 
-private fun ocrUri(context: android.content.Context, uri: Uri, onHit: (ScanHit) -> Unit) {
-    val bitmap = if (Build.VERSION.SDK_INT >= 28) {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
-    } else {
-        @Suppress("DEPRECATION")
-        MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+private fun ocrUri(
+    context: android.content.Context,
+    uri: Uri,
+    onHit: (ScanHit) -> Unit,
+    onMessage: (String) -> Unit,
+) {
+    val bitmap = try {
+        if (Build.VERSION.SDK_INT >= 28) {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
+        } else {
+            @Suppress("DEPRECATION")
+            MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+        }
+    } catch (_: Exception) {
+        onMessage(ScanCapture.OCR_FAILED)
+        return
     }
-    ocrBitmap(bitmap, onHit)
+    ocrBitmap(bitmap, onHit, onMessage)
 }
 
-private fun ocrBitmap(bitmap: Bitmap, onHit: (ScanHit) -> Unit) {
+private fun ocrBitmap(bitmap: Bitmap, onHit: (ScanHit) -> Unit, onMessage: (String) -> Unit) {
     val image = InputImage.fromBitmap(bitmap, 0)
     TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         .process(image)
         .addOnSuccessListener { text ->
             val values = ScanCapture.fromOcr(text.text)
-            if (values.isNotEmpty()) onHit(ScanHit("ocr", values, values.first()))
+            val message = ScanCapture.ocrMessage(values, failed = false)
+            if (message != null) onMessage(message)
+            else onHit(ScanHit("ocr", values, values.first()))
         }
+        .addOnFailureListener { onMessage(ScanCapture.ocrMessage(emptyList(), failed = true) ?: ScanCapture.OCR_FAILED) }
 }

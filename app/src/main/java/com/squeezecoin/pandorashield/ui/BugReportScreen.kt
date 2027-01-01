@@ -114,21 +114,32 @@ private fun sendReport(context: Context, title: String, body: String, screenshot
     val dir = File(context.cacheDir, "bug-reports").apply { mkdirs() }
     val report = File(dir, "pandora-bug-report.txt").apply { writeText(body) }
     val shot = screenshot?.let { uri ->
-        val out = File(dir, "screenshot.jpg")
+        val extension = BugReportBuilder.screenshotExtension(context.contentResolver.getType(uri))
+        val out = File(dir, "screenshot.$extension")
         context.contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
         out.takeIf { it.exists() }
     }
-    val plan = BugReportBuilder.sendPlan(title, body, report.name, shot?.name)
+    val plan = BugReportBuilder.sendPlan(
+        title,
+        body,
+        report.name,
+        shot?.name,
+        BuildConfig.VERSION_NAME,
+        BuildConfig.VERSION_CODE,
+    )
     val reportUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", report)
     val uris = arrayListOf(reportUri)
     if (shot != null) uris += FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", shot)
     val intent = Intent(plan.action).apply {
-        type = if (uris.size > 1) "*/*" else "text/plain"
+        type = plan.mimeType
         putExtra(Intent.EXTRA_EMAIL, arrayOf(plan.to))
         putExtra(Intent.EXTRA_SUBJECT, plan.subject)
         putExtra(Intent.EXTRA_TEXT, plan.body)
         if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris.first())
         else putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        clipData = ClipData.newUri(context.contentResolver, "pandora-bug", uris.first()).also { clip ->
+            uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+        }
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(Intent.createChooser(intent, "Send bug report"))

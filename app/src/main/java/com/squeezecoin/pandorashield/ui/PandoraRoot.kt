@@ -281,7 +281,7 @@ private fun ScanScreen(vm: ShieldViewModel, initial: String?) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding())) {
         Text("Paste a link, CA, transaction, or wallet address", color = Lemon, fontWeight = FontWeight.Bold)
         Text(
-            "Same counts as Home · DNS blocks ${counts.domainsBlocked} · links scanned ${counts.linksScanned} · calls screened ${counts.callsScreened} · CAs checked ${counts.casChecked}",
+            HomeStats.counterLine(counts),
             color = Mute,
             fontSize = 12.sp,
         )

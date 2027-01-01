@@ -90,12 +90,9 @@ class LpLockChecker(
         if (ui == 0.0) {
             return LpStatus("burned", true, "Solana RPC", "$dex LP mint supply is 0.")
         }
-        if (burned != null && supply.uiAmount != null && burned > 0.0) {
-            val original = ui + burned
-            val pct = if (original > 0) burned / original * 100.0 else 0.0
-            if (pct >= 95.0) {
-                return LpStatus("burned", true, "Solana RPC", "$dex incinerator holds ${"%.2f".format(pct)}% of LP.")
-            }
+        val burnedPct = incineratorPercent(ui, burned)
+        if (burnedPct != null && burnedPct >= 95.0) {
+            return LpStatus("burned", true, "Solana RPC", "$dex incinerator holds ${"%.2f".format(burnedPct)}% of LP.")
         }
         val largest = rpc.largestAccounts(lpMint, supply.rawAmount)
         val top = largest.topWalletPct
@@ -117,6 +114,15 @@ class LpLockChecker(
         val ata = SolanaPda.associatedToken(SolanaPda.INCINERATOR, lpMint) ?: return null
         val balances = rpc.tokenBalances(listOf(ata))
         return balances.firstOrNull()?.uiAmount ?: 0.0
+    }
+
+    companion object {
+        /** Line 93 branch: incinerator share of LP supply, or null when nothing was burned. */
+        fun incineratorPercent(uiAmount: Double, burned: Double?): Double? {
+            if (burned == null || burned <= 0.0) return null
+            val original = uiAmount + burned
+            return if (original > 0) burned / original * 100.0 else 0.0
+        }
     }
 
     private fun u128(raw: ByteArray, offset: Int): java.math.BigInteger {

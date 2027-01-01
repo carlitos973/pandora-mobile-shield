@@ -51,14 +51,50 @@ class BugReportTest {
             title = "wrong verdict",
             body = "report body",
             reportFile = "pandora-bug-report.txt",
-            screenshotFile = "screenshot.jpg",
+            screenshotFile = "screenshot.png",
+            versionName = "4o4-debug",
+            versionCode = 19,
         )
         assertThat(plan.to).isEqualTo("gitlawbmercenary@proton.me")
-        assertThat(plan.subject).isEqualTo("Pandora bug: wrong verdict (4o3)")
+        assertThat(plan.subject).isEqualTo("Pandora bug: wrong verdict (4o4)")
+        assertThat(plan.versionName).isEqualTo("4o4-debug")
+        assertThat(plan.versionCode).isEqualTo(19)
         assertThat(plan.action).isEqualTo("android.intent.action.SEND_MULTIPLE")
-        assertThat(plan.attachments).containsExactly("pandora-bug-report.txt", "screenshot.jpg").inOrder()
-        val single = BugReportBuilder.sendPlan("scan failed", "body", "pandora-bug-report.txt", null)
+        assertThat(plan.mimeType).isEqualTo("*/*")
+        assertThat(plan.attachments).containsExactly("pandora-bug-report.txt", "screenshot.png").inOrder()
+        val single = BugReportBuilder.sendPlan("scan failed", "body", "pandora-bug-report.txt", null, "4o4-debug", 19)
         assertThat(single.action).isEqualTo("android.intent.action.SEND")
+        assertThat(single.mimeType).isEqualTo("text/plain")
         assertThat(single.attachments).containsExactly("pandora-bug-report.txt")
+        assertThat(single.subject).contains("(4o4)")
+    }
+
+    @Test
+    fun draftSubjectAndPreviewContainBuildConfigVersion() {
+        val version = com.squeezecoin.pandorashield.BuildConfig.VERSION_NAME
+        val code = com.squeezecoin.pandorashield.BuildConfig.VERSION_CODE
+        val preview = BugReportBuilder.build(
+            title = "wrong verdict",
+            whatWentWrong = "scan looked wrong",
+            device = BugDeviceInfo(version, code, "16", 36, "moto g"),
+            receipt = null,
+            logs = emptyList(),
+        )
+        val plan = BugReportBuilder.sendPlan("wrong verdict", preview, "pandora-bug-report.txt", null, version, code)
+        assertThat(version).contains("4o4")
+        assertThat(preview).contains(version)
+        assertThat(preview).contains("($code)")
+        assertThat(plan.subject).contains(version.removeSuffix("-debug"))
+        assertThat(plan.versionName).isEqualTo(version)
+    }
+
+    @Test
+    fun screenshotMimeAndExtensionFollowThePickedType() {
+        assertThat(BugReportBuilder.screenshotExtension("image/png")).isEqualTo("png")
+        assertThat(BugReportBuilder.screenshotExtension("image/webp")).isEqualTo("webp")
+        assertThat(BugReportBuilder.screenshotExtension("image/jpeg")).isEqualTo("jpg")
+        assertThat(BugReportBuilder.screenshotMime("png")).isEqualTo("image/png")
+        assertThat(BugReportBuilder.screenshotMime("webp")).isEqualTo("image/webp")
+        assertThat(BugReportBuilder.screenshotMime("jpg")).isEqualTo("image/jpeg")
     }
 }

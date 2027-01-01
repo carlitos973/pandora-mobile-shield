@@ -83,6 +83,20 @@ object ScanCapture {
         return value.take(4) + "…" + value.takeLast(4)
     }
 
+    const val FULL_RES_CAPTURE = "ocr-capture.jpg"
+
+    fun acceptFullResCapture(saved: Boolean, uri: String?): Boolean = saved && !uri.isNullOrBlank()
+
+    const val EMPTY_OCR = "No CA, link or transaction found"
+    const val OCR_FAILED = "Could not read that photo"
+    const val NO_QR_HINT = "No QR in frame yet. Hold the code steady."
+
+    fun ocrMessage(values: List<String>, failed: Boolean): String? = when {
+        failed -> OCR_FAILED
+        values.isEmpty() -> EMPTY_OCR
+        else -> null
+    }
+
     fun candidateLine(source: String, values: List<String>): String {
         if (values.isEmpty()) return ""
         if (source == "qr") return "QR: ${shortLabel(values.first())}"
