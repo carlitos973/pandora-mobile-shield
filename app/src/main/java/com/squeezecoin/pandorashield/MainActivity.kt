@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
     private val vm: ShieldViewModel by viewModels()
     private var vpnRunning by mutableStateOf(false)
     private var pendingScan: String? = null
+    private var openReceipts by mutableStateOf(false)
 
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val contactsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -38,6 +39,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingScan = intent.getStringExtra("scan_text") ?: extractShare(intent)
+        openReceipts = intent.getStringExtra("open") == "receipts"
         setContent {
             PandoraTheme {
                 PandoraRoot(
@@ -51,6 +53,7 @@ class MainActivity : ComponentActivity() {
                     onToggleVpn = { on -> if (on) prepareVpn() else stopVpn() },
                     vpnRunning = vpnRunning,
                     initialScan = pendingScan,
+                    openReceipts = openReceipts,
                 )
             }
         }

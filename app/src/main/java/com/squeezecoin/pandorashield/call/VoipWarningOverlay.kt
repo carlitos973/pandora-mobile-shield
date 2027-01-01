@@ -13,22 +13,23 @@ import android.widget.TextView
 import com.squeezecoin.pandorashield.notify.AlertPoster
 
 object VoipWarningOverlay {
-    fun showOrNotify(context: Context, notice: VoipCallNotice, reason: String) {
-        val title = "${notice.app} call · ${notice.caller}"
+    fun showOrNotify(context: Context, notice: VoipCallNotice, receiptId: String?) {
+        val body = CallAlert.voipBody(notice.app, notice.caller)
         if (Build.VERSION.SDK_INT >= 23 && Settings.canDrawOverlays(context)) {
-            Handler(Looper.getMainLooper()).post { show(context, title, reason) }
+            Handler(Looper.getMainLooper()).post { show(context, notice, receiptId) }
         } else {
-            AlertPoster.postVoipWarning(context, title, reason)
+            AlertPoster.postVoipWarning(context, notice.app, notice.caller, receiptId)
         }
     }
 
-    private fun show(context: Context, title: String, reason: String) {
+    private fun show(context: Context, notice: VoipCallNotice, receiptId: String?) {
+        val body = CallAlert.voipBody(notice.app, notice.caller)
         try {
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val view = TextView(context).apply {
-                text = "$title\n$reason\n\nPandora cannot block this call."
-                setTextColor(Color.BLACK)
-                setBackgroundColor(0xFFF4E04D.toInt())
+                text = "${CallAlert.NOT_TRUSTED}\n$body"
+                setTextColor(Color.WHITE)
+                setBackgroundColor(0xFFB3261E.toInt())
                 setPadding(36, 28, 36, 28)
                 textSize = 16f
             }
@@ -53,7 +54,7 @@ object VoipWarningOverlay {
                 }
             }, 12_000)
         } catch (_: Exception) {
-            AlertPoster.postVoipWarning(context, title, reason)
+            AlertPoster.postVoipWarning(context, notice.app, notice.caller, receiptId)
         }
     }
 }

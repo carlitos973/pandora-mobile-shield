@@ -88,6 +88,7 @@ fun PandoraRoot(
     onToggleVpn: (Boolean) -> Unit,
     vpnRunning: Boolean,
     initialScan: String? = null,
+    openReceipts: Boolean = false,
 ) {
     val settings by vm.settings.collectAsState()
     if (!settings.onboardingDone) {
@@ -101,7 +102,7 @@ fun PandoraRoot(
         )
         return
     }
-    var tab by remember { mutableIntStateOf(if (initialScan != null) 1 else 0) }
+    var tab by remember { mutableIntStateOf(if (openReceipts) 2 else if (initialScan != null) 1 else 0) }
     Scaffold(
         containerColor = Ink,
         topBar = {

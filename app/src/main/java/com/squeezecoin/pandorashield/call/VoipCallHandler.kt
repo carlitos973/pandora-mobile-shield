@@ -63,9 +63,9 @@ object VoipCallHandler {
         )
         val dedup = listOf(notice.packageName.ifBlank { notice.app }, key, gate.name).joinToString("|")
         if (app.repo.receiptsSeen(dedup)) return
-        app.repo.storeCall(result, sourceKind = "VOIP_CALL", dedupeKey = dedup)
+        val receipt = app.repo.storeCall(result, sourceKind = "VOIP_CALL", dedupeKey = dedup)
         if (gate.name != "PASS") {
-            VoipWarningOverlay.showOrNotify(context, notice, reason)
+            VoipWarningOverlay.showOrNotify(context, notice, receipt.receiptId)
         }
     }
 

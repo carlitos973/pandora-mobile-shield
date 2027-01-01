@@ -8,6 +8,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.squeezecoin.pandorashield.MainActivity
 import com.squeezecoin.pandorashield.PandoraApp
 import com.squeezecoin.pandorashield.R
+import com.squeezecoin.pandorashield.call.CallAlert
 import com.squeezecoin.pandorashield.engine.GateVerdict
 import com.squeezecoin.pandorashield.engine.ScanResult
 import java.util.concurrent.atomic.AtomicInteger
@@ -18,24 +19,49 @@ object AlertPoster {
     fun postScan(context: Context, result: ScanResult, receiptId: String) {
         val title = "${result.gate.name} · ${result.headline}"
         val body = "${result.subject}\n${result.reason}"
-        post(context, title, body, result.gate, receiptId)
+        post(context, title, body, result.gate, receiptId, headsUp = true, bigText = true)
     }
 
-    fun postVoipWarning(context: Context, title: String, reason: String) {
-        post(context, "VOIP-NOTIFY · WARN ONLY · $title", "$reason\n\nPandora cannot block this app call.", GateVerdict.HOLD, null)
-    }
-
-    fun postCallWarning(context: Context, number: String, reason: String) {
+    fun postVoipWarning(context: Context, app: String, caller: String, receiptId: String?) {
         post(
             context,
-            "TELECOM · CAN BLOCK · HOLD",
-            "$number\n$reason\n\n${com.squeezecoin.pandorashield.engine.CallRules.OTP_WARNING}",
-            GateVerdict.HOLD,
-            null,
+            CallAlert.NOT_TRUSTED,
+            CallAlert.voipBody(app, caller),
+            GateVerdict.BLOCK,
+            receiptId,
+            headsUp = true,
+            bigText = false,
         )
     }
 
-    private fun post(context: Context, title: String, body: String, gate: GateVerdict, receiptId: String?) {
+    fun postCallAlert(
+        context: Context,
+        trusted: Boolean,
+        contactName: String?,
+        number: String?,
+        receiptId: String?,
+        quiet: Boolean,
+    ) {
+        post(
+            context,
+            CallAlert.title(trusted),
+            CallAlert.body(contactName, number),
+            if (trusted) GateVerdict.PASS else GateVerdict.BLOCK,
+            receiptId,
+            headsUp = !quiet,
+            bigText = false,
+        )
+    }
+
+    private fun post(
+        context: Context,
+        title: String,
+        body: String,
+        gate: GateVerdict,
+        receiptId: String?,
+        headsUp: Boolean,
+        bigText: Boolean,
+    ) {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("receipt_id", receiptId)
@@ -53,20 +79,21 @@ object AlertPoster {
             GateVerdict.PASS -> 0xFF51CF66.toInt()
             GateVerdict.ISSUER -> 0xFF3D7EFF.toInt()
         }
-        val n = NotificationCompat.Builder(context, PandoraApp.CH_ALERTS)
+        val channel = if (headsUp) PandoraApp.CH_ALERTS else PandoraApp.CH_CALLS_QUIET
+        val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_shield)
             .setContentTitle(title)
-            .setContentText(body.lineSequence().first())
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentText(body)
+            .setPriority(if (headsUp) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
+            .setCategory(if (headsUp) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_STATUS)
             .setAutoCancel(true)
             .setContentIntent(pi)
             .setColor(color)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
-            .build()
+            .setOnlyAlertOnce(true)
+        if (bigText) builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        if (headsUp) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
         try {
-            NotificationManagerCompat.from(context).notify(ids.incrementAndGet(), n)
+            NotificationManagerCompat.from(context).notify(ids.incrementAndGet(), builder.build())
         } catch (_: SecurityException) {
             // POST_NOTIFICATIONS not granted yet.
         }

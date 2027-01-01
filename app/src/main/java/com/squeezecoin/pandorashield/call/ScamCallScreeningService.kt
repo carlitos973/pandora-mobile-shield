@@ -30,7 +30,7 @@ class ScamCallScreeningService : CallScreeningService() {
                     CallAction.ALLOW, GateVerdict.PASS, "Call screening is off.", "Allowed",
                 )
             }
-            val contacts = if (s.filterNonContacts) loadContacts() else emptySet()
+            val contacts = loadContacts().map { it.second }
             CallRules.decide(
                 number = number,
                 verificationStatus = verification,
@@ -72,25 +72,45 @@ class ScamCallScreeningService : CallScreeningService() {
             nextStep = VerdictMapper.nextStep(decision.gate, ScanKind.CALL),
             flags = listOf(Flag(if (decision.gate == GateVerdict.BLOCK) "red" else if (decision.gate == GateVerdict.HOLD) "amber" else "ok", "call", decision.reason, "local")),
         )
-        runBlocking { app.repo.storeCall(result) }
-        if (decision.gate != GateVerdict.PASS) {
-            AlertPoster.postCallWarning(this, number ?: "unknown", decision.reason)
+        val receipt = runBlocking { app.repo.storeCall(result) }
+        val screeningOn = runBlocking {
+            val s = app.repo.settings.current()
+            s.shieldEnabled && s.callScreen
+        }
+        if (!screeningOn) return
+        val contactName = loadContacts().firstOrNull { CallRules.numbersMatch(number ?: "", it.second) }?.first
+        val trusted = CallRules.trusted(decision)
+        val quiet = trusted && contactName != null
+        AlertPoster.postCallAlert(
+            this,
+            trusted = trusted,
+            contactName = contactName,
+            number = number,
+            receiptId = receipt.receiptId,
+            quiet = quiet,
+        )
+        if (!quiet) {
+            CallAlertOverlay.show(this, trusted, CallAlert.body(contactName, number), receipt.receiptId)
         }
     }
 
-    private fun loadContacts(): Set<String> {
-        val out = mutableSetOf<String>()
+    private fun loadContacts(): List<Pair<String?, String>> {
+        val out = mutableListOf<Pair<String?, String>>()
         try {
             contentResolver.query(
                 android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER),
+                arrayOf(
+                    android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ),
                 null,
                 null,
                 null,
             )?.use { c ->
+                val nameIdx = c.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val idx = c.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
                 while (c.moveToNext()) {
-                    if (idx >= 0) out += c.getString(idx)
+                    if (idx >= 0) out += c.getString(nameIdx) to c.getString(idx)
                 }
             }
         } catch (_: SecurityException) {

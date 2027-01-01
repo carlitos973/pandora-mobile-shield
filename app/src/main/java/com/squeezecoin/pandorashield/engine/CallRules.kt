@@ -70,29 +70,39 @@ object CallRules {
             )
         }
         val inContacts = contacts.any { numbersMatch(normalized, it) }
+        if (inContacts) {
+            return CallDecision(
+                action = CallAction.ALLOW,
+                gate = GateVerdict.PASS,
+                reason = "Saved contact.",
+                headline = "Trusted",
+            )
+        }
         if (filterNonContacts && contacts.isNotEmpty() && !inContacts) {
             return CallDecision(
                 action = CallAction.SILENCE,
                 gate = GateVerdict.HOLD,
                 reason = "Not in your contacts. Optional non-contacts filter is on.",
-                headline = "Not in contacts",
+                headline = "Not trusted",
             )
         }
-        if (sdkInt >= 30 && verificationStatus == VERIFICATION_NOT_VERIFIED && !inContacts) {
+        if (sdkInt >= 30 && verificationStatus == VERIFICATION_PASSED) {
             return CallDecision(
-                action = CallAction.FLAG,
-                gate = GateVerdict.HOLD,
-                reason = "Caller ID was not verified (STIR/SHAKEN). Treat unexpected login-code requests as a scam.",
-                headline = "Unverified caller",
+                action = CallAction.ALLOW,
+                gate = GateVerdict.PASS,
+                reason = "STIR/SHAKEN verified and not on a scam list.",
+                headline = "Trusted",
             )
         }
         return CallDecision(
-            action = CallAction.ALLOW,
-            gate = GateVerdict.PASS,
-            reason = "No scam-call rule matched.",
-            headline = "Call allowed",
+            action = CallAction.FLAG,
+            gate = GateVerdict.HOLD,
+            reason = "Caller ID was not verified (STIR/SHAKEN), or verification is unavailable.",
+            headline = "Not trusted",
         )
     }
+
+    fun trusted(decision: CallDecision): Boolean = decision.gate == GateVerdict.PASS
 
     fun normalizeNumber(number: String?): String {
         if (number.isNullOrBlank()) return ""

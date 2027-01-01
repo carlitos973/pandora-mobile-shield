@@ -1,0 +1,22 @@
+package com.squeezecoin.pandorashield.call
+
+/** Lock-screen call alert copy. Explanation stays in the app. */
+object CallAlert {
+    const val TRUSTED = "Trusted"
+    const val NOT_TRUSTED = "Not trusted"
+
+    fun title(trusted: Boolean): String = if (trusted) TRUSTED else NOT_TRUSTED
+
+    fun body(contactName: String?, number: String?): String {
+        val name = contactName?.trim().orEmpty()
+        if (name.isNotEmpty()) return name
+        val digits = number?.trim().orEmpty()
+        return digits.ifEmpty { "Unknown" }
+    }
+
+    fun voipBody(app: String, caller: String): String {
+        val who = caller.trim().ifEmpty { "Unknown" }
+        val source = app.trim().ifEmpty { "App" }
+        return "$source · $who"
+    }
+}

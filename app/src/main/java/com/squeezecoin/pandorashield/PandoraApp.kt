@@ -48,11 +48,17 @@ class PandoraApp : Application() {
                 enableVibration(true)
             },
         )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_CALLS_QUIET, "Trusted calls", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Quiet Trusted notice for saved contacts"
+            },
+        )
     }
 
     companion object {
         const val CH_SHIELD = "shield_status"
         const val CH_ALERTS = "pandora_alerts"
+        const val CH_CALLS_QUIET = "pandora_calls_quiet"
         lateinit var instance: PandoraApp
             private set
     }
