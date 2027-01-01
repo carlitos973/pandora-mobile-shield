@@ -27,6 +27,7 @@ class VoipCallListenerService : NotificationListenerService() {
             subText = subText,
             callStyle = callStyle,
         )
+        if (com.squeezecoin.pandorashield.call.CallStatusFilter.isStatusNotification(title, text, subText)) return
         val notice = parsed ?: if (
             VoipCallParser.isKnownPackage(pkg) &&
             (sbn.notification.category.equals("call", true) || callStyle)

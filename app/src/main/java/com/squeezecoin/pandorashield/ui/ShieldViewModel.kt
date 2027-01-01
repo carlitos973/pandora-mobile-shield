@@ -98,4 +98,9 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
     fun removeNumber(n: String, type: String) = viewModelScope.launch { repo.removeNumber(n, type) }
 
     fun export() = viewModelScope.launch { exportJson.value = repo.exportReceiptsJson() }
+
+    fun repairCalls() = viewModelScope.launch {
+        val contacts = com.squeezecoin.pandorashield.call.ContactNameCache.snapshot()
+        repo.repairCallHistory(contacts)
+    }
 }

@@ -784,8 +784,21 @@ private fun SettingsScreen(
     onOverlay: () -> Unit,
 ) {
     val s by vm.settings.collectAsState()
+    val context = LocalContext.current
+    val contactsGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+        context,
+        android.Manifest.permission.READ_CONTACTS,
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Settings", color = Lemon, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Text(
+            if (contactsGranted) "Contacts permission: granted" else "Contacts permission: not granted",
+            color = if (contactsGranted) PassGreen else HoldAmber,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (!contactsGranted) {
+            TextButton(onClick = onRequestContacts) { Text("Grant contacts permission", color = Lemon) }
+        }
         Toggle("DNS shield layer", s.dnsShield, vm::setDns)
         Toggle("Link scanner", s.linkScanner, vm::setLinks)
         Toggle("Call screening", s.callScreen, vm::setCalls)
@@ -944,9 +957,14 @@ private fun HomeStatRow(kind: HomeStatKind, row: ReceiptEntity, onOpen: () -> Un
                     Text("$time · ${row.gate}", color = verdictColor, fontSize = 12.sp)
                 }
                 HomeStatKind.CALLS -> {
+                    Text(HomeStats.callBadge(row), color = Lemon, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    if (row.sourceKind == "VOIP_CALL") {
+                        Text(HomeStats.sourceApp(row), color = Mute, fontSize = 12.sp)
+                    }
                     Text(HomeStats.callWho(row), color = Cream, fontWeight = FontWeight.SemiBold)
                     val label = HomeStats.callLabel(row)
                     Text(label, color = if (label == "Not trusted") BlockRed else PassGreen, fontWeight = FontWeight.Bold)
+                    Text(HomeStats.callMatchReason(row), color = Mute, fontSize = 12.sp)
                     Text(time, color = Mute, fontSize = 12.sp)
                 }
                 HomeStatKind.DOMAINS -> {

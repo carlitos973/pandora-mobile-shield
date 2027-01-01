@@ -29,6 +29,8 @@ class PandoraApp : Application() {
         appScope.launch {
             try {
                 repo.seedBlocklistIfNeeded()
+                val contacts = com.squeezecoin.pandorashield.call.ContactNameCache.ensureLoaded(this@PandoraApp)
+                repo.repairCallHistory(contacts)
             } catch (error: Exception) {
                 ShieldLog.e("Blocklist seed failed", error)
             }

@@ -26,7 +26,7 @@ object HomeStats {
         domainsBlocked = rows.count { isDomainBlock(it) }.toLong(),
         linksScanned = rows.count { isLinkScan(it) }.toLong(),
         notificationsScanned = rows.count { isNotification(it) }.toLong(),
-        callsScreened = rows.count { isCall(it) }.toLong(),
+        callsScreened = visibleCalls(rows).size.toLong(),
         casChecked = rows.count { isCaCheck(it) }.toLong(),
     )
 
@@ -35,7 +35,7 @@ object HomeStats {
             HomeStatKind.DOMAINS -> rows.filter { isDomainBlock(it) }
             HomeStatKind.LINKS -> rows.filter { isLinkScan(it) }
             HomeStatKind.NOTIFICATIONS -> rows.filter { isNotification(it) }
-            HomeStatKind.CALLS -> rows.filter { isCall(it) }
+            HomeStatKind.CALLS -> visibleCalls(rows)
             HomeStatKind.CAS -> rows.filter { isCaCheck(it) }
         }
         return filtered.sortedByDescending { it.createdAt }
@@ -72,8 +72,14 @@ object HomeStats {
         return looksLikeLink(row.subject)
     }
 
-    fun isCall(row: ReceiptEntity): Boolean =
-        row.kind == "CALL" || row.sourceKind == "PSTN_CALL" || row.sourceKind == "VOIP_CALL"
+    fun isCall(row: ReceiptEntity): Boolean {
+        val call = row.kind == "CALL" || row.sourceKind == "PSTN_CALL" || row.sourceKind == "VOIP_CALL"
+        if (!call) return false
+        return !com.squeezecoin.pandorashield.call.CallStatusFilter.isStatusCallRow(row.subject, row.reason, row.headline)
+    }
+
+    fun visibleCalls(rows: List<ReceiptEntity>): List<ReceiptEntity> =
+        com.squeezecoin.pandorashield.call.CallDedupe.collapse(rows.filter { isCall(it) })
 
     fun isCaCheck(row: ReceiptEntity): Boolean {
         if (row.kind == "CA" || row.kind == "TX") return true
@@ -100,6 +106,20 @@ object HomeStats {
     }
 
     fun callWho(row: ReceiptEntity): String = row.subject.ifBlank { "Unknown" }
+
+    fun callBadge(row: ReceiptEntity): String =
+        if (row.sourceKind == "VOIP_CALL") "VOIP-NOTIFY · WARN ONLY" else "TELECOM · CAN BLOCK"
+
+    fun callMatchReason(row: ReceiptEntity): String {
+        val reason = row.reason
+        return when {
+            reason.contains(com.squeezecoin.pandorashield.call.ContactResolver.BY_NUMBER) ||
+                reason.contains("Matched by number") ||
+                reason.contains("Saved contact") -> com.squeezecoin.pandorashield.call.ContactResolver.BY_NUMBER
+            reason.contains("Matched by display name") -> com.squeezecoin.pandorashield.call.ContactResolver.BY_NAME
+            else -> com.squeezecoin.pandorashield.call.ContactResolver.NONE
+        }
+    }
 
     fun labelForPackage(packageName: String?): String {
         val pkg = packageName.orEmpty()

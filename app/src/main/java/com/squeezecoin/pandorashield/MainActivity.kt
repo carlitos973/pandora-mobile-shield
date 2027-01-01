@@ -31,7 +31,12 @@ class MainActivity : ComponentActivity() {
     private var openReceiptId by mutableStateOf<String?>(null)
 
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    private val contactsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val contactsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            com.squeezecoin.pandorashield.call.ContactNameCache.refresh(this)
+            vm.repairCalls()
+        }
+    }
     private val vpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == RESULT_OK) startVpn()
     }
@@ -66,6 +71,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vpnRunning = DnsShieldVpnService.isRunning
+        com.squeezecoin.pandorashield.call.ContactNameCache.ensureLoaded(this)
         maybeClipboardCheck()
     }
 

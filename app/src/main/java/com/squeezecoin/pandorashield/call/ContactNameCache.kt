@@ -1,10 +1,13 @@
 package com.squeezecoin.pandorashield.call
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract
+import androidx.core.content.ContextCompat
 import com.squeezecoin.pandorashield.PandoraApp
 import kotlinx.coroutines.launch
 
@@ -12,26 +15,34 @@ import kotlinx.coroutines.launch
 object ContactNameCache {
     @Volatile private var records: List<ContactNameRecord> = emptyList()
     @Volatile private var started = false
+    @Volatile private var observerRegistered = false
 
     fun snapshot(): List<ContactNameRecord> = records
+
+    fun granted(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
 
     fun start(context: Context) {
         if (started) return
         started = true
         val app = context.applicationContext
         refresh(app)
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                PandoraApp.instance.appScope.launch { refresh(app) }
-            }
-        }
-        try {
-            app.contentResolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, observer)
-        } catch (_: SecurityException) {
-        }
+        registerObserver(app)
+    }
+
+    /** Load contacts now if the cache is empty or a match missed. */
+    fun ensureLoaded(context: Context): List<ContactNameRecord> {
+        if (!granted(context)) return records
+        if (records.isEmpty()) refresh(context)
+        registerObserver(context.applicationContext)
+        return records
     }
 
     fun refresh(context: Context) {
+        if (!granted(context)) {
+            records = emptyList()
+            return
+        }
         val grouped = LinkedHashMap<Long, Pair<String, MutableList<String>>>()
         try {
             context.contentResolver.query(
@@ -62,5 +73,19 @@ object ContactNameCache {
             return
         }
         records = grouped.map { (id, row) -> ContactNameRecord(id, row.first, row.second) }
+    }
+
+    private fun registerObserver(app: Context) {
+        if (observerRegistered || !granted(app)) return
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                PandoraApp.instance.appScope.launch { refresh(app) }
+            }
+        }
+        try {
+            app.contentResolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, observer)
+            observerRegistered = true
+        } catch (_: SecurityException) {
+        }
     }
 }

@@ -1,0 +1,91 @@
+package com.squeezecoin.pandorashield.call
+
+import com.squeezecoin.pandorashield.data.ReceiptEntity
+import com.squeezecoin.pandorashield.engine.CallRules
+import com.squeezecoin.pandorashield.engine.VerdictMapper
+import org.json.JSONObject
+
+data class CallRepairPlan(
+    val deleteIds: List<String>,
+    val updates: List<ReceiptEntity>,
+)
+
+/**
+ * Re-evaluates stored call rows against the current contact list and filters.
+ */
+object CallHistoryRepair {
+    fun plan(rows: List<ReceiptEntity>, contacts: List<ContactNameRecord>): CallRepairPlan {
+        val delete = mutableListOf<String>()
+        val kept = mutableListOf<ReceiptEntity>()
+        rows.filter { it.kind == "CALL" || it.sourceKind == "PSTN_CALL" || it.sourceKind == "VOIP_CALL" }
+            .forEach { row ->
+                if (CallStatusFilter.isStatusCallRow(row.subject, row.reason, row.headline)) {
+                    delete += row.receiptId
+                } else {
+                    kept += reevaluate(row, contacts)
+                }
+            }
+        val collapsed = CallDedupe.collapse(kept)
+        val collapsedIds = collapsed.map { it.receiptId }.toSet()
+        kept.filter { it.receiptId !in collapsedIds }.forEach { delete += it.receiptId }
+        val original = rows.associateBy { it.receiptId }
+        val updates = collapsed.filter { next ->
+            val prev = original[next.receiptId] ?: return@filter false
+            prev.gate != next.gate || prev.reason != next.reason || prev.headline != next.headline ||
+                prev.subject != next.subject || prev.flagged != next.flagged
+        }
+        return CallRepairPlan(delete.distinct(), updates)
+    }
+
+    fun reevaluate(row: ReceiptEntity, contacts: List<ContactNameRecord>): ReceiptEntity {
+        if (row.gate == "BLOCK") return withReason(row, row.reason)
+        val number = row.subject.takeIf { CallRules.looksLikePhone(it) }
+        val match = ContactResolver.resolve(row.subject, number, contacts, row.reason)
+        if (!match.matched) {
+            val reason = ensureReason(row.reason, ContactResolver.NONE)
+            return withReason(row, reason)
+        }
+        val voip = row.sourceKind == "VOIP_CALL"
+        val matchLine = if (match.byNumber) {
+            ContactResolver.BY_NUMBER
+        } else {
+            "Matched by display name only. VoIP apps do not expose verified numbers to notification listeners."
+        }
+        val reason = ensureReason(row.reason, matchLine)
+        val updated = row.copy(
+            gate = "PASS",
+            pandoraVerdict = VerdictMapper.pandoraFromGate(com.squeezecoin.pandorashield.engine.GateVerdict.PASS),
+            headline = if (voip) "VoIP call noted" else "Trusted",
+            subject = match.displayName ?: row.subject,
+            reason = reason,
+            flagged = false,
+        )
+        return rehash(updated)
+    }
+
+    private fun withReason(row: ReceiptEntity, reason: String): ReceiptEntity {
+        if (row.reason == reason) return row
+        return rehash(row.copy(reason = reason))
+    }
+
+    private fun ensureReason(reason: String, line: String): String {
+        if (reason.contains(line) || (line == ContactResolver.BY_NAME && reason.contains("Matched by display name only"))) {
+            return reason
+        }
+        return "$line. $reason"
+    }
+
+    private fun rehash(row: ReceiptEntity): ReceiptEntity {
+        return try {
+            val json = JSONObject(row.json)
+            json.put("reason", row.reason)
+            json.put("gate", row.gate)
+            json.put("headline", row.headline)
+            json.put("subject", row.subject)
+            val hash = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceipt(json)
+            row.copy(json = json.toString(), hash = hash)
+        } catch (_: Exception) {
+            row
+        }
+    }
+}

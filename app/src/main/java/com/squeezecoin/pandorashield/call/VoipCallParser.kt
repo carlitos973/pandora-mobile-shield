@@ -45,6 +45,7 @@ object VoipCallParser {
     ): VoipCallNotice? {
         val known = appName(packageName)
         val blob = listOfNotNull(callPerson, title, text, subText).joinToString(" ")
+        if (CallStatusFilter.isStatusNotification(title, text, subText, callPerson)) return null
         if (looksMissed(blob) && !callStyle && !category.equals("call", true)) return null
         val incoming = category.equals("call", true) || callStyle || looksIncoming(blob)
         if (!incoming) return null
@@ -131,7 +132,7 @@ object VoipCallParser {
         if (stripped.isBlank()) return null
         if (com.squeezecoin.pandorashield.engine.CallRules.looksLikePhone(stripped)) return stripped
         if (VoipNameMatch.generic(stripped)) return null
-        if (looksIncoming(stripped) || looksMissed(stripped)) return null
+        if (looksIncoming(stripped) || looksMissed(stripped) || CallStatusFilter.isStatusText(stripped)) return null
         return stripped
     }
 

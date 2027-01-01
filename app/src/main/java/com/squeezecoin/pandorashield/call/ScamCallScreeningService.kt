@@ -30,7 +30,9 @@ class ScamCallScreeningService : CallScreeningService() {
                     CallAction.ALLOW, GateVerdict.PASS, "Call screening is off.", "Allowed",
                 )
             }
-            val contacts = loadContacts().map { it.second }
+            ContactNameCache.ensureLoaded(this@ScamCallScreeningService)
+            if (ContactNameCache.snapshot().isEmpty()) ContactNameCache.refresh(this@ScamCallScreeningService)
+            val contacts = ContactNameCache.snapshot().flatMap { it.numbers }.ifEmpty { loadContacts().map { it.second } }
             CallRules.decide(
                 number = number,
                 verificationStatus = verification,
@@ -62,24 +64,29 @@ class ScamCallScreeningService : CallScreeningService() {
         }
         respondToCall(callDetails, response.build())
 
+        ContactNameCache.ensureLoaded(this)
+        val contactMatch = ContactResolver.resolve(number, number, ContactNameCache.snapshot())
+        val contactName = contactMatch.displayName
+            ?: loadContacts().firstOrNull { CallRules.numbersMatch(number ?: "", it.second) }?.first
+        val matchReason = if (contactName != null) ContactResolver.BY_NUMBER else ContactResolver.NONE
+        val gate = if (decision.gate != GateVerdict.BLOCK && contactName != null) GateVerdict.PASS else decision.gate
         val result = ScanResult(
             kind = ScanKind.CALL,
-            subject = number ?: "unknown",
-            gate = decision.gate,
-            headline = decision.headline,
-            pandoraVerdict = VerdictMapper.pandoraFromGate(decision.gate),
-            reason = decision.reason,
-            nextStep = VerdictMapper.nextStep(decision.gate, ScanKind.CALL),
-            flags = listOf(Flag(if (decision.gate == GateVerdict.BLOCK) "red" else if (decision.gate == GateVerdict.HOLD) "amber" else "ok", "call", decision.reason, "local")),
+            subject = contactName ?: number ?: "unknown",
+            gate = gate,
+            headline = if (gate == GateVerdict.PASS) "Trusted" else decision.headline,
+            pandoraVerdict = VerdictMapper.pandoraFromGate(gate),
+            reason = "$matchReason. ${decision.reason}",
+            nextStep = VerdictMapper.nextStep(gate, ScanKind.CALL),
+            flags = listOf(Flag(if (gate == GateVerdict.BLOCK) "red" else if (gate == GateVerdict.HOLD) "amber" else "ok", "call", decision.reason, "local")),
         )
-        val receipt = runBlocking { app.repo.storeCall(result) }
+        val receipt = runBlocking { app.repo.storeCall(result) } ?: return
         val screeningOn = runBlocking {
             val s = app.repo.settings.current()
             s.shieldEnabled && s.callScreen
         }
         if (!screeningOn) return
-        val contactName = loadContacts().firstOrNull { CallRules.numbersMatch(number ?: "", it.second) }?.first
-        val trusted = CallRules.trusted(decision)
+        val trusted = gate == GateVerdict.PASS
         val quiet = trusted && contactName != null
         AlertPoster.postCallAlert(
             this,

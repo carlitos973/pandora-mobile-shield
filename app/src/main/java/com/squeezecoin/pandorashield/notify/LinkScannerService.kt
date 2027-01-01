@@ -5,6 +5,7 @@ import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.squeezecoin.pandorashield.PandoraApp
+import com.squeezecoin.pandorashield.call.CallStatusFilter
 import com.squeezecoin.pandorashield.call.VoipCallHandler
 import com.squeezecoin.pandorashield.call.VoipCallParser
 import com.squeezecoin.pandorashield.engine.Extractor
@@ -44,7 +45,8 @@ class LinkScannerService : NotificationListenerService() {
             callStyle = callStyle,
             callPerson = callPerson,
         )
-        val callNotification = VoipCallParser.isKnownPackage(pkg) &&
+        val statusBanner = CallStatusFilter.isStatusNotification(title, body ?: text, subText, callPerson)
+        val callNotification = !statusBanner && VoipCallParser.isKnownPackage(pkg) &&
             (sbn.notification.category.equals("call", true) || callStyle) &&
             !VoipCallParser.looksMissed(listOfNotNull(title, body, text, subText).joinToString(" "))
         val voip = parsed ?: if (callNotification) {
@@ -63,6 +65,7 @@ class LinkScannerService : NotificationListenerService() {
         val app = PandoraApp.instance
         app.appScope.launch {
           try {
+            if (statusBanner) return@launch
             if (voip != null) {
                 val callKey = sbn.tag ?: extras?.getString("android.call.key") ?: sbn.key ?: sbn.id.toString()
                 VoipCallHandler.handle(this@LinkScannerService, callKey, voip)

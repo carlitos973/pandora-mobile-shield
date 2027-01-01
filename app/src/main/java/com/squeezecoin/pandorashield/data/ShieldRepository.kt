@@ -172,11 +172,30 @@ class ShieldRepository(private val context: Context) {
         sourceKind: String = "PSTN_CALL",
         dedupeKey: String? = null,
         packageName: String? = null,
-    ): ReceiptEntity {
+    ): ReceiptEntity? {
+        if (com.squeezecoin.pandorashield.call.CallStatusFilter.isStatusCallRow(result.subject, result.reason, result.headline)) {
+            return null
+        }
+        val now = System.currentTimeMillis()
+        val duplicate = com.squeezecoin.pandorashield.call.CallDedupe.isDuplicate(
+            result.subject,
+            sourceKind,
+            result.gate.name,
+            result.reason,
+            now,
+            db.receipts().callRows(),
+        )
+        if (duplicate != null) return duplicate
         val eng = localEngine()
         val stored = store(result, eng, sourceKind, dedupeKey, packageName)
         increment("calls_screened")
         return stored
+    }
+
+    suspend fun repairCallHistory(contacts: List<com.squeezecoin.pandorashield.call.ContactNameRecord>) = withContext(Dispatchers.IO) {
+        val plan = com.squeezecoin.pandorashield.call.CallHistoryRepair.plan(db.receipts().all(), contacts)
+        plan.deleteIds.forEach { db.receipts().delete(it) }
+        plan.updates.forEach { db.receipts().insert(it) }
     }
 
     suspend fun addAllowDomain(domain: String) {
