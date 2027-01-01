@@ -32,7 +32,7 @@ object VoipCallHandler {
     }
 
     private fun fail(context: Context, key: String, notice: VoipCallNotice, error: Exception) {
-        android.util.Log.i(
+        com.squeezecoin.pandorashield.engine.PandoraLog.i(
             "PandoraVoip",
             "decision pkg=${notice.packageName} callerType=unknown caller=${notice.caller} decision=Not trusted match=${ContactResolver.NONE}",
         )
@@ -51,7 +51,7 @@ object VoipCallHandler {
         if (key != null && session.key != key && !key.startsWith(session.key)) {
             // A different notification from the same package ended; still close the live ring alert.
         }
-        android.util.Log.i("PandoraVoip", "ring ended pkg=$packageName key=$key alert=${session.alertId}")
+        com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "ring ended pkg=$packageName key=$key alert=${session.alertId}")
         AlertPoster.cancel(context, session.alertId)
         VoipWarningOverlay.dismiss()
         VoipRingSession.close(packageName)
@@ -79,11 +79,11 @@ object VoipCallHandler {
         val existing = if (accepted.created) null else session
         val better = existing == null || VoipRingSession.betterName(existing.caller, notice.caller, notice.packageName)
         if (existing != null && existing.receiptId != null && existing.missed && notice.missed && !better) {
-            android.util.Log.i("PandoraVoip", "missed session pkg=${notice.packageName} keep alert=${existing.alertId} caller=${existing.caller}")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "missed session pkg=${notice.packageName} keep alert=${existing.alertId} caller=${existing.caller}")
             return
         }
         if (existing != null && !better && existing.receiptId != null && existing.missed == notice.missed && existing.key == key) {
-            android.util.Log.i("PandoraVoip", "ring session pkg=${notice.packageName} keep caller=${existing.caller}")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "ring session pkg=${notice.packageName} keep caller=${existing.caller}")
             return
         }
         val app = PandoraApp.instance
@@ -111,7 +111,7 @@ object VoipCallHandler {
         val alertName = friend.displayName
         val inContacts = friend.trusted
         if (!settings.shieldEnabled || !settings.callScreen || !settings.voipWarnings) {
-            android.util.Log.i("PandoraVoip", "skip pkg=${notice.packageName} shield=${settings.shieldEnabled} calls=${settings.callScreen} voip=${settings.voipWarnings}")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "skip pkg=${notice.packageName} shield=${settings.shieldEnabled} calls=${settings.callScreen} voip=${settings.voipWarnings}")
             postAlert(context, notice, alertName, trusted = false, receiptId = null, alertId = session.alertId)
             return
         }
@@ -186,13 +186,13 @@ object VoipCallHandler {
         }
         VoipRingSession.update(session, alertName, receipt?.receiptId, notice.missed)
         val decisionLabel = if (inContacts && gate.name != "BLOCK") "Trusted" else "Not trusted"
-        android.util.Log.i(
+        com.squeezecoin.pandorashield.engine.PandoraLog.i(
             "PandoraVoip",
             "decision pkg=${notice.packageName} callerType=${callerType(notice)} caller=${notice.caller} decision=$decisionLabel match=$matchReason alert=${session.alertId} missed=${notice.missed}",
         )
         val quietDiscordFriend = notice.packageName == "com.discord" && friend.trusted && notice.isDm
         if (quietDiscordFriend) {
-            android.util.Log.i("PandoraVoip", "quiet discord friend pkg=${notice.packageName} caller=$alertName missed=${notice.missed}")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "quiet discord friend pkg=${notice.packageName} caller=$alertName missed=${notice.missed}")
         } else {
             postAlert(context, notice, alertName, inContacts && gate.name != "BLOCK", receipt?.receiptId, session.alertId, friend.reason)
         }

@@ -70,19 +70,20 @@ class ShieldRepository(private val context: Context) {
     suspend fun scanMintProgressive(
         mint: String,
         kind: ScanKind,
+        inputSource: String = "paste",
         onUpdate: suspend (ScanResult) -> Unit,
     ): Pair<ScanResult, ReceiptEntity> = withContext(Dispatchers.IO) {
         val eng = engine()
         var stored: ReceiptEntity? = null
         val finalResult = eng.scanMintProgressive(mint, kind) { partial ->
             if (partial.checksComplete) {
-                stored = store(partial, eng, sourceKindFor(kind))
+                stored = store(partial, eng, sourceKindFor(kind), inputSource = inputSource)
                 onUpdate(partial.copy(receiptId = stored!!.receiptId, receiptHash = stored!!.hash, receiptJson = stored!!.json))
             } else {
                 onUpdate(partial)
             }
         }
-        val row = stored ?: store(finalResult, eng, sourceKindFor(kind))
+        val row = stored ?: store(finalResult, eng, sourceKindFor(kind), inputSource = inputSource)
         bump(kind)
         val complete = finalResult.checksComplete && stored != null
         finalResult.copy(
@@ -100,6 +101,7 @@ class ShieldRepository(private val context: Context) {
         sourceKind: String = sourceKindFor(kind),
         dedupeKey: String? = null,
         packageName: String? = null,
+        inputSource: String = "paste",
     ): Pair<ScanResult, ReceiptEntity> =
         withContext(Dispatchers.IO) {
             val eng = if (localOnly) localEngine() else engine()
@@ -109,7 +111,7 @@ class ShieldRepository(private val context: Context) {
                 val report = verifySite(links.first().url)
                 siteScanResult(report, links.first(), null)
             } else scanned
-            val stored = store(verified, eng, sourceKind, dedupeKey, packageName)
+            val stored = store(verified, eng, sourceKind, dedupeKey, packageName, inputSource)
             bump(kind)
             verified.copy(receiptId = stored.receiptId, receiptHash = stored.hash, receiptJson = stored.json) to stored
         }
@@ -129,9 +131,17 @@ class ShieldRepository(private val context: Context) {
 
     private val liveLookup = com.squeezecoin.pandorashield.engine.LiveSiteLookup(context.filesDir)
 
+    @Volatile var settingsSnapshot: ShieldSettings = ShieldSettings()
+        private set
+    @Volatile private var safeBrowsingKeySnapshot: String = ""
+    @Volatile var blockedNumberSnapshot: List<String> = emptyList()
+        private set
+    @Volatile var allowedNumberSnapshot: List<String> = emptyList()
+        private set
+
     private val siteEngine = com.squeezecoin.pandorashield.engine.SiteVerdictEngine(
         lookup = liveLookup,
-        safeBrowsingKey = { kotlinx.coroutines.runBlocking { settings.current().safeBrowsingKey } },
+        safeBrowsingKey = { safeBrowsingKeySnapshot },
     )
 
     suspend fun verifySite(url: String): com.squeezecoin.pandorashield.engine.SiteReport = siteEngine.verify(url)
@@ -144,37 +154,38 @@ class ShieldRepository(private val context: Context) {
 
     fun cachedSite(host: String): com.squeezecoin.pandorashield.engine.SiteReport? = siteEngine.cached(host)
 
-    private val lookupBacklog = java.util.concurrent.atomic.AtomicInteger(0)
     private val lookupScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + Dispatchers.IO,
     )
+    private val verifyQueue = com.squeezecoin.pandorashield.engine.SiteVerifyQueue(
+        scope = lookupScope,
+        cap = BACKLOG_CAP,
+        verify = { url -> verifySite(url) },
+    )
+
+    init {
+        lookupScope.launch {
+            settings.flow.collect { snapshot ->
+                settingsSnapshot = snapshot
+                safeBrowsingKeySnapshot = snapshot.safeBrowsingKey
+            }
+        }
+        lookupScope.launch {
+            blockedNumbers.collect { rows -> blockedNumberSnapshot = rows.map { it.number } }
+        }
+        lookupScope.launch {
+            allowedNumbers.collect { rows -> allowedNumberSnapshot = rows.map { it.number } }
+        }
+    }
+
+    fun lookupBacklogCount(): Int = verifyQueue.backlogCount()
+    fun lookupPeakConcurrent(): Int = verifyQueue.peakConcurrent()
 
     fun verifySiteLater(url: String, onDone: suspend (com.squeezecoin.pandorashield.engine.SiteReport) -> Unit) {
-        if (lookupBacklog.get() >= BACKLOG_CAP) {
-            android.util.Log.i("PandoraLink", "backlog full url=$url")
-            lookupScope.launch {
-                onDone(unverifiedReport(url))
+        verifyQueue.submit(url) { report ->
+            onDone(report)
+            if (report.label == com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED) {
                 retryUnverified(url, onDone)
-            }
-            return
-        }
-        lookupBacklog.incrementAndGet()
-        lookupScope.launch {
-            try {
-                val report = try {
-                    verifySite(url)
-                } catch (cancel: kotlinx.coroutines.CancellationException) {
-                    throw cancel
-                } catch (error: Exception) {
-                    android.util.Log.i("PandoraLink", "verify failed url=$url ${error.message}")
-                    unverifiedReport(url)
-                }
-                onDone(report)
-                if (report.label == com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED) {
-                    retryUnverified(url, onDone)
-                }
-            } finally {
-                lookupBacklog.decrementAndGet()
             }
         }
     }
@@ -196,13 +207,6 @@ class ShieldRepository(private val context: Context) {
             if (retry.label != com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED) break
         }
     }
-
-    private fun unverifiedReport(url: String) = com.squeezecoin.pandorashield.engine.SiteReport(
-        url, url, url, com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED,
-        listOf(com.squeezecoin.pandorashield.engine.SiteCheck("lookup", false, "Not verified yet · retry queued")),
-        listOf(url),
-        why = "Not verified yet · retry queued",
-    )
 
     suspend fun replaceLinkScan(receiptId: String, result: ScanResult, packageName: String) = withContext(Dispatchers.IO) {
         val existing = db.receipts().byId(receiptId) ?: return@withContext
@@ -229,9 +233,9 @@ class ShieldRepository(private val context: Context) {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             try {
                 val report = verifySite("https://$host")
-                android.util.Log.i("PandoraLink", "dns verdict host=$host verdict=${report.headline()}")
+                com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "dns verdict host=$host verdict=${report.headline()}")
             } catch (error: Exception) {
-                android.util.Log.i("PandoraLink", "dns verify failed host=$host ${error.message}")
+                com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "dns verify failed host=$host ${error.message}")
             }
         }
     }
@@ -459,10 +463,12 @@ class ShieldRepository(private val context: Context) {
         sourceKind: String = sourceKindFor(result.kind),
         dedupeKey: String? = null,
         packageName: String? = null,
+        inputSource: String? = null,
     ): ReceiptEntity {
         val (json, hash) = eng.receiptFor(result)
         json.put("source_kind", sourceKind)
         json.put("flagged", result.gate.name != "PASS")
+        if (!inputSource.isNullOrBlank()) com.squeezecoin.pandorashield.engine.ReceiptInputSource.stamp(json, inputSource)
         if (!packageName.isNullOrBlank()) json.put("package_name", packageName)
         val canonHash = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceipt(json)
         val row = ReceiptEntity(

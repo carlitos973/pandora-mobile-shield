@@ -7,7 +7,7 @@ import android.service.quicksettings.TileService
 import com.squeezecoin.pandorashield.MainActivity
 import com.squeezecoin.pandorashield.PandoraApp
 import com.squeezecoin.pandorashield.engine.ScanKind
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 
 /**
  * Quick-settings tile: opens the CA / link check. If the clipboard holds a
@@ -23,7 +23,7 @@ class ShieldTileService : TileService() {
     override fun onClick() {
         val clip = readClipboard()
         if (!clip.isNullOrBlank()) {
-            runBlocking {
+            PandoraApp.instance.appScope.launch {
                 PandoraApp.instance.repo.scanAndStore(clip, ScanKind.CA, localOnly = false)
             }
         }

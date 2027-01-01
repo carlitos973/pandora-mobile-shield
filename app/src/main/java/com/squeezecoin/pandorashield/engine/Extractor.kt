@@ -263,5 +263,6 @@ object Extractor {
         return digits == 0 && letters == s.length && s.lowercase() == s
     }
 
-    private const val BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    const val BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    private const val BASE58 = BASE58_ALPHABET
 }

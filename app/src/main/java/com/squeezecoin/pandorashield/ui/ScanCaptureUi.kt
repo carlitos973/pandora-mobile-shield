@@ -1,0 +1,240 @@
+package com.squeezecoin.pandorashield.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.squeezecoin.pandorashield.engine.ScanCapture
+import com.squeezecoin.pandorashield.ui.theme.Cream
+import com.squeezecoin.pandorashield.ui.theme.Lemon
+import com.squeezecoin.pandorashield.ui.theme.Mute
+import java.util.concurrent.Executors
+
+data class ScanHit(
+    val source: String,
+    val values: List<String>,
+    val selected: String,
+)
+
+@Composable
+fun ScanCaptureControls(
+    busy: Boolean,
+    onHit: (ScanHit) -> Unit,
+    onRun: () -> Unit,
+) {
+    val context = LocalContext.current
+    var showQr by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) ocrUri(context, uri, onHit)
+    }
+    val fallbackPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) ocrUri(context, uri, onHit)
+    }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
+        if (bitmap != null) ocrBitmap(bitmap, onHit)
+    }
+    fun openPicker() {
+        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) showQr = true else openPicker()
+    }
+    val photoPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) photo.launch(null) else openPicker()
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onRun,
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(containerColor = Lemon, contentColor = Color(0xFF1A1600)),
+            ) { Text(if (busy) "Checking…" else "Run Pandora check") }
+            OutlinedButton(
+                onClick = {
+                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    if (granted) showQr = true else cameraPermission.launch(Manifest.permission.CAMERA)
+                },
+                enabled = !busy,
+            ) { Text("Scan QR", color = Lemon) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = {
+                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    if (granted) photo.launch(null) else photoPermission.launch(Manifest.permission.CAMERA)
+                },
+                enabled = !busy,
+            ) { Text("Photo", color = Lemon) }
+            IconButton(
+                onClick = {
+                    openPicker()
+                    // GetContent remains available if the photo picker is missing.
+                    if (Build.VERSION.SDK_INT < 19) fallbackPicker.launch("image/*")
+                },
+                enabled = !busy,
+            ) {
+                Icon(Icons.Default.PhotoLibrary, contentDescription = "Gallery or screenshot", tint = Lemon)
+            }
+        }
+        if (showQr) {
+            ScanQrPreview(
+                onDecoded = { raw ->
+                    val value = ScanCapture.fromQr(raw) ?: return@ScanQrPreview
+                    showQr = false
+                    onHit(ScanHit("qr", listOf(value), value))
+                },
+                onClose = { showQr = false },
+            )
+        }
+    }
+}
+
+@Composable
+fun ScanCandidateBar(
+    hit: ScanHit,
+    onPick: (String) -> Unit,
+    onCheck: () -> Unit,
+    onEdit: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(ScanCapture.candidateLine(hit.source, hit.values), color = Cream, fontSize = 14.sp)
+        if (hit.values.size > 1) {
+            hit.values.forEach { value ->
+                TextButton(onClick = { onPick(value) }) {
+                    Text(if (value == hit.selected) "• ${ScanCapture.shortLabel(value)}" else ScanCapture.shortLabel(value), color = Lemon)
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onCheck,
+                colors = ButtonDefaults.buttonColors(containerColor = Lemon, contentColor = Color(0xFF1A1600)),
+            ) { Text("Check now") }
+            TextButton(onClick = onEdit) { Text("Edit", color = Lemon) }
+        }
+        Text("Nothing is checked until you tap Check now.", color = Mute, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun ScanQrPreview(onDecoded: (String) -> Unit, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(Unit) {
+        onDispose { executor.shutdown() }
+    }
+    Column {
+        AndroidView(
+            modifier = Modifier.fillMaxWidth().height(240.dp),
+            factory = { ctx ->
+                val previewView = PreviewView(ctx)
+                val providerFuture = ProcessCameraProvider.getInstance(ctx)
+                providerFuture.addListener({
+                    val provider = providerFuture.get()
+                    val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+                    val analysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                    val scanner = BarcodeScanning.getClient(
+                        BarcodeScannerOptions.Builder()
+                            .setBarcodeFormats(Barcode.FORMAT_QR_CODE, Barcode.FORMAT_AZTEC, Barcode.FORMAT_DATA_MATRIX)
+                            .build(),
+                    )
+                    analysis.setAnalyzer(executor) { image -> decodeBarcode(scanner, image, onDecoded) }
+                    provider.unbindAll()
+                    provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                }, ContextCompat.getMainExecutor(ctx))
+                previewView
+            },
+        )
+        TextButton(onClick = onClose) { Text("Close camera", color = Lemon) }
+    }
+}
+
+private fun decodeBarcode(
+    scanner: com.google.mlkit.vision.barcode.BarcodeScanner,
+    image: ImageProxy,
+    onDecoded: (String) -> Unit,
+) {
+    val media = image.image
+    if (media == null) {
+        image.close()
+        return
+    }
+    val input = InputImage.fromMediaImage(media, image.imageInfo.rotationDegrees)
+    scanner.process(input)
+        .addOnSuccessListener { codes ->
+            codes.firstOrNull()?.rawValue?.takeIf { it.isNotBlank() }?.let(onDecoded)
+        }
+        .addOnCompleteListener { image.close() }
+}
+
+private fun ocrUri(context: android.content.Context, uri: Uri, onHit: (ScanHit) -> Unit) {
+    val bitmap = if (Build.VERSION.SDK_INT >= 28) {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
+    } else {
+        @Suppress("DEPRECATION")
+        MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+    }
+    ocrBitmap(bitmap, onHit)
+}
+
+private fun ocrBitmap(bitmap: Bitmap, onHit: (ScanHit) -> Unit) {
+    val image = InputImage.fromBitmap(bitmap, 0)
+    TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        .process(image)
+        .addOnSuccessListener { text ->
+            val values = ScanCapture.fromOcr(text.text)
+            if (values.isNotEmpty()) onHit(ScanHit("ocr", values, values.first()))
+        }
+}

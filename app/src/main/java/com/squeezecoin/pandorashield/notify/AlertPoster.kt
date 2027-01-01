@@ -204,7 +204,7 @@ object AlertPoster {
             val id = notifyId ?: ids.incrementAndGet()
             NotificationManagerCompat.from(context).notify(id, builder.build())
             val importance = if (headsUp) "HIGH" else "LOW"
-            android.util.Log.i("PandoraVoip", "alert posted id=$id importance=$importance channel=$channel")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "alert posted id=$id importance=$importance channel=$channel")
         } catch (_: SecurityException) {
             // POST_NOTIFICATIONS not granted yet.
         }

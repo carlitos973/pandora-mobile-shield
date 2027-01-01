@@ -243,7 +243,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
                     if (response.code in 300..399) response.header("Location")?.let { resolve(url, it) } else null
                 }
             } catch (error: Exception) {
-                android.util.Log.i("PandoraLink", "redirect failed url=$url ${error.message}")
+                com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "redirect failed url=$url ${error.message}")
                 null
             }
         }
@@ -259,7 +259,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
                 if (!response.isSuccessful) null else response.body?.string()
             }
         } catch (error: Exception) {
-            android.util.Log.i("PandoraLink", "fetch failed url=$url ${error.message}")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "fetch failed url=$url ${error.message}")
             null
         }
     }

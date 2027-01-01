@@ -26,11 +26,11 @@ import kotlinx.coroutines.launch
 class LinkScannerService : NotificationListenerService() {
     override fun onListenerConnected() {
         VoipRingMonitor.start(this)
-        android.util.Log.i("PandoraVoip", "listener connected, scanning active notifications")
+        com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "listener connected, scanning active notifications")
         try {
             activeNotifications?.forEach { onNotificationPosted(it) }
         } catch (error: Exception) {
-            android.util.Log.i("PandoraVoip", "active notification scan failed ${error.javaClass.simpleName}")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "active notification scan failed ${error.javaClass.simpleName}")
         }
     }
 
@@ -39,7 +39,7 @@ class LinkScannerService : NotificationListenerService() {
         val tag = sbn.tag
         val category = sbn.notification.category
         if (VoipCallParser.isCallPosted(category, tag)) {
-            android.util.Log.i(
+            com.squeezecoin.pandorashield.engine.PandoraLog.i(
                 "PandoraVoip",
                 "posted pkg=$pkg tag=$tag id=${sbn.id} category=$category group=${sbn.groupKey} key=${sbn.key}",
             )
@@ -48,7 +48,7 @@ class LinkScannerService : NotificationListenerService() {
         try {
             handlePosted(sbn)
         } catch (error: Exception) {
-            android.util.Log.i("PandoraVoip", "posted handler failed pkg=$pkg tag=$tag ${error.javaClass.simpleName}: ${error.message}")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "posted handler failed pkg=$pkg tag=$tag ${error.javaClass.simpleName}: ${error.message}")
         }
     }
 
@@ -76,13 +76,7 @@ class LinkScannerService : NotificationListenerService() {
         val callPerson = callPersonName(extras)
         val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
         val channelId = if (Build.VERSION.SDK_INT >= 26) sbn.notification.channelId else null
-        val remoteText = RemoteViewText.collect(
-            this,
-            pkg,
-            sbn.notification.contentView,
-            sbn.notification.bigContentView,
-            sbn.notification.headsUpContentView,
-        )
+        val remoteText = RemoteViewText.collect(this, pkg, *customRemoteViews(sbn.notification))
         val facts = VoipNotificationFacts(
             packageName = pkg,
             channelId = channelId,
@@ -107,8 +101,8 @@ class LinkScannerService : NotificationListenerService() {
             groupKey = sbn.groupKey ?: sbn.notification.group,
             hasAnswerIntent = extras?.containsKey("android.answerIntent") == true,
             hasDeclineIntent = extras?.containsKey("android.declineIntent") == true,
-            callType = extras?.get("android.callType")?.toString(),
-            isDm = extras?.getBoolean("isDM") == true || extras?.get("isDM")?.toString().equals("true", true),
+            callType = extraText(extras, "android.callType"),
+            isDm = extras?.getBoolean("isDM") == true || extraText(extras, "isDM").equals("true", true),
             personUri = personUri(extras),
             username = extras?.getString("username"),
             jid = extras?.getString("jid") ?: extras?.getString("caller_jid") ?: extras?.getString("user_id"),
@@ -126,9 +120,9 @@ class LinkScannerService : NotificationListenerService() {
         if (VoipCallParser.isKnownPackage(pkg) || VoipCallParser.isSystemDialer(pkg)) {
             VoipRingMonitor.noteVoipPackage(pkg)
             if (BuildConfig.DEBUG) {
-                android.util.Log.i("PandoraVoip", debugLine(sbn, facts, remoteText, decision.reason, voip?.caller))
+                com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", debugLine(sbn, facts, remoteText, decision.reason, voip?.caller))
                 VoipCallParser.callerCandidates(facts, voip?.app ?: VoipCallParser.appName(pkg).orEmpty()).forEach { (source, raw) ->
-                    android.util.Log.i("PandoraVoip", "candidate pkg=$pkg source=$source value=${raw.orEmpty().take(80)}")
+                    com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "candidate pkg=$pkg source=$source value=${raw.orEmpty().take(80)}")
                 }
             }
         }
@@ -172,7 +166,7 @@ class LinkScannerService : NotificationListenerService() {
                     app.repo.verifySiteLater(link.url) { report ->
                         val result = app.repo.siteScanResult(report, link, sender)
                         app.repo.replaceLinkScan(receipt.receiptId, result, pkg)
-                        android.util.Log.i("PandoraLink", "scanned app=$appLabel url=${link.url} verdict=${report.headline()}")
+                        com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "scanned app=$appLabel url=${link.url} verdict=${report.headline()}")
                         if (report.label != com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT &&
                             report.label != com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED
                         ) {
@@ -220,7 +214,7 @@ class LinkScannerService : NotificationListenerService() {
         sbn.notification.actions?.forEach { action ->
             action.title?.toString()?.takeIf { it.isNotBlank() }?.let { out += it }
             action.extras?.keySet()?.forEach { key ->
-                action.extras?.get(key)?.toString()?.takeIf { it.contains("http") || it.contains('.') }?.let { out += it }
+                extraText(action.extras, key)?.takeIf { it.contains("http") || it.contains('.') }?.let { out += it }
             }
         }
         return out
@@ -230,19 +224,9 @@ class LinkScannerService : NotificationListenerService() {
         VoipCallParser.decide(facts).notice != null
 
     private fun messagingSenders(extras: android.os.Bundle?): List<String> {
-        val messages = extras?.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return emptyList()
-        return messages.mapNotNull { item ->
-            val bundle = item as? android.os.Bundle ?: return@mapNotNull null
-            val sender = if (Build.VERSION.SDK_INT >= 28) {
-                val person = if (Build.VERSION.SDK_INT >= 33) {
-                    bundle.getParcelable("sender_person", Person::class.java)
-                } else {
-                    @Suppress("DEPRECATION") bundle.getParcelable("sender_person") as? Person
-                }
-                person?.name?.toString()
-            } else {
-                null
-            }
+        val messages = parcelableBundles(extras, Notification.EXTRA_MESSAGES)
+        return messages.mapNotNull { bundle ->
+            val sender = parcelPerson(bundle, "sender_person")?.name?.toString()
             sender ?: bundle.getCharSequence("sender")?.toString()
         }
     }
@@ -259,7 +243,7 @@ class LinkScannerService : NotificationListenerService() {
         val text = facts.text.orEmpty().take(80)
         return "notification pkg=${facts.packageName} channel=${facts.channelId} category=${facts.category} " +
             "template=${facts.template} flags=${facts.flags} fullScreen=${facts.hasFullScreenIntent} " +
-            "contentView=${sbn.notification.contentView != null} remote=${remoteText.take(80)} " +
+            "contentView=${customRemoteViews(sbn.notification).any { it != null }} remote=${remoteText.take(80)} " +
             "keys=$keys title=$title text=$text isDM=${facts.isDm} username=${facts.username} jid=${facts.jid} " +
             "personUri=${facts.personUri} decision=${caller ?: "none"} reason=$reason"
     }
@@ -276,13 +260,7 @@ class LinkScannerService : NotificationListenerService() {
     }
 
     private fun peopleUris(extras: android.os.Bundle): List<String> {
-        if (Build.VERSION.SDK_INT < 28) return emptyList()
-        val list = if (Build.VERSION.SDK_INT >= 33) {
-            extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, Person::class.java)
-        } else {
-            @Suppress("DEPRECATION") extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST)
-        }
-        return list?.mapNotNull { it?.uri?.takeIf { uri -> uri.isNotBlank() } }.orEmpty()
+        return peopleList(extras).mapNotNull { it.uri?.takeIf { uri -> uri.isNotBlank() } }
     }
 
     private fun callPersonName(extras: android.os.Bundle?): String? {
@@ -295,7 +273,7 @@ class LinkScannerService : NotificationListenerService() {
                 ?: extras.getCharSequence("android.callPerson")?.toString()
                 ?: extras.getString("username")
         } catch (error: Exception) {
-            android.util.Log.i("PandoraVoip", "callPerson read failed ${error.javaClass.simpleName}")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "callPerson read failed ${error.javaClass.simpleName}")
             extras.getString("username")
         }
     }
@@ -303,24 +281,51 @@ class LinkScannerService : NotificationListenerService() {
     private fun peopleNames(extras: android.os.Bundle?): List<String> {
         if (extras == null) return emptyList()
         val out = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= 28) {
-            val list = if (Build.VERSION.SDK_INT >= 33) {
-                extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, Person::class.java)
-            } else {
-                @Suppress("DEPRECATION") extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST)
-            }
-            list?.forEach { person -> person?.name?.toString()?.takeIf { it.isNotBlank() }?.let { out += it } }
-        }
-        extras.getStringArray(Notification.EXTRA_PEOPLE)?.forEach { if (!it.isNullOrBlank()) out += it }
+        peopleList(extras).forEach { person -> person.name?.toString()?.takeIf { it.isNotBlank() }?.let { out += it } }
         return out
     }
 
     private fun messagingTexts(extras: android.os.Bundle?): List<String> {
-        val messages = extras?.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return emptyList()
-        return messages.mapNotNull { item ->
-            val bundle = item as? android.os.Bundle ?: return@mapNotNull null
+        return parcelableBundles(extras, Notification.EXTRA_MESSAGES).mapNotNull { bundle ->
             bundle.getCharSequence("text")?.toString()
         }
+    }
+
+    private fun parcelableBundles(extras: android.os.Bundle?, key: String): List<android.os.Bundle> {
+        if (extras == null) return emptyList()
+        val array = if (Build.VERSION.SDK_INT >= 33) {
+            extras.getParcelableArray(key, android.os.Bundle::class.java)
+        } else {
+            @Suppress("DEPRECATION") extras.getParcelableArray(key)
+        } ?: return emptyList()
+        return array.mapNotNull { it as? android.os.Bundle }
+    }
+
+    private fun peopleList(extras: android.os.Bundle): List<Person> {
+        val list = if (Build.VERSION.SDK_INT >= 33) {
+            extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, Person::class.java)
+        } else {
+            @Suppress("DEPRECATION") extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST)
+        }
+        return list?.filterNotNull().orEmpty()
+    }
+
+    private fun extraText(extras: android.os.Bundle?, key: String): String? {
+        if (extras == null || !extras.containsKey(key)) return null
+        extras.getString(key)?.let { return it }
+        extras.getCharSequence(key)?.toString()?.let { return it }
+        return extras.getBoolean(key).toString()
+    }
+
+    /**
+     * Custom call layouts still live on the deprecated RemoteViews fields.
+     * Read them only on API 29+, which is the app minimum, and keep the
+     * deprecated field access in this one helper.
+     */
+    @Suppress("DEPRECATION")
+    private fun customRemoteViews(notification: Notification): Array<android.widget.RemoteViews?> {
+        if (Build.VERSION.SDK_INT < 29) return emptyArray()
+        return arrayOf(notification.contentView, notification.bigContentView, notification.headsUpContentView)
     }
 
     private fun shortcutLabel(sbn: StatusBarNotification): String? {
@@ -331,10 +336,8 @@ class LinkScannerService : NotificationListenerService() {
     private fun parcelPerson(extras: android.os.Bundle, key: String): Person? {
         return if (Build.VERSION.SDK_INT >= 33) {
             extras.getParcelable(key, Person::class.java)
-        } else if (Build.VERSION.SDK_INT >= 28) {
-            @Suppress("DEPRECATION") extras.getParcelable(key) as? Person
         } else {
-            null
+            @Suppress("DEPRECATION") extras.getParcelable(key) as? Person
         }
     }
 }

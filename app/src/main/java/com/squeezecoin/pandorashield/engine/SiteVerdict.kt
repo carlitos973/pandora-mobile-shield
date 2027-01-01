@@ -115,7 +115,7 @@ class SiteVerdictEngine(
         val copycat = SiteAllowlist.lookalikeOf(host)
         if (copycat != null && !lookup.feedsReady()) {
             val report = copycatReport(url, host, copycat, listed = null)
-            android.util.Log.i("PandoraLink", "verdict host=$host result=${report.headline()} reason=${report.why}")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "verdict host=$host result=${report.headline()} reason=${report.why}")
             return report
         }
 
@@ -128,7 +128,7 @@ class SiteVerdictEngine(
                         } catch (cancel: CancellationException) {
                             throw cancel
                         } catch (error: Exception) {
-                            android.util.Log.i("PandoraLink", "verify failed host=$host ${error.javaClass.simpleName}: ${error.message}")
+                            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "verify failed host=$host ${error.javaClass.simpleName}: ${error.message}")
                             unverified(url, host, "Not verified yet")
                         }
                     }
@@ -145,28 +145,54 @@ class SiteVerdictEngine(
         } catch (cancel: CancellationException) {
             throw cancel
         }
-        android.util.Log.i("PandoraLink", "verdict host=$host result=${report.headline()} reason=${report.why}")
+        com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "verdict host=$host result=${report.headline()} reason=${report.why}")
         return report.copy(url = url)
     }
 
     private suspend fun judge(startUrl: String, startHost: String): SiteReport = coroutineScope {
         networkCalls += 1
         val copycat = SiteAllowlist.lookalikeOf(startHost)
-        val redirectDeferred = async { timed("redirects", startHost, redirectTimeoutMs) { lookup.redirects(startUrl) } }
-        val dnsDeferred = async { timed("DNS", startHost, dnsTimeoutMs) { lookup.dns(startHost) } }
-        val rdapDeferred = async { timed("RDAP", startHost, rdapTimeoutMs) { lookup.rdap(startHost) } }
-        val tlsDeferred = async { timed("TLS", startHost, tlsTimeoutMs) { lookup.tls(startHost) } }
-        val listDeferred = async { timed("lists", startHost, 500) { lookup.lists(startHost) } }
-        val redirects = redirectDeferred.await() ?: RedirectAnswer(emptyList(), startUrl, true, "redirect timeout")
+        val partial = PartialChecks()
+        try {
+            withTimeout(verdictTimeoutMs) {
+                coroutineScope {
+                    val redirectDeferred = async {
+                        timed("redirects", startHost, redirectTimeoutMs) { lookup.redirects(startUrl) }.also { partial.redirects = it }
+                    }
+                    val dnsDeferred = async {
+                        timed("DNS", startHost, dnsTimeoutMs) { lookup.dns(startHost) }.also { partial.dns = it }
+                    }
+                    val rdapDeferred = async {
+                        timed("RDAP", startHost, rdapTimeoutMs) { lookup.rdap(startHost) }.also { partial.rdap = it }
+                    }
+                    val tlsDeferred = async {
+                        timed("TLS", startHost, tlsTimeoutMs) { lookup.tls(startHost) }.also { partial.tls = it }
+                    }
+                    val listDeferred = async {
+                        timed("lists", startHost, 500) { lookup.lists(startHost) }.also { partial.lists = it }
+                    }
+                    redirectDeferred.await()
+                    dnsDeferred.await()
+                    rdapDeferred.await()
+                    tlsDeferred.await()
+                    listDeferred.await()
+                    val finalUrl = partial.redirects?.finalUrl?.ifBlank { startUrl } ?: startUrl
+                    val host = Extractor.coalesceHost(finalUrl).ifBlank { startHost }
+                    val key = safeBrowsingKey()?.takeIf { it.isNotBlank() }
+                    partial.safe = timed("Safe Browsing", host, tlsTimeoutMs) { lookup.safeBrowsing(finalUrl, key) }
+                }
+            }
+        } catch (timeout: TimeoutCancellationException) {
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "verdict cap host=$startHost ms=$verdictTimeoutMs")
+        }
+        val redirects = partial.redirects ?: RedirectAnswer(emptyList(), startUrl, true, "redirect timeout")
         val finalUrl = redirects.finalUrl.ifBlank { startUrl }
         val host = Extractor.coalesceHost(finalUrl).ifBlank { startHost }
-        val dns = dnsDeferred.await() ?: DnsAnswer(false, false, "DNS timeout", failed = true)
-        val rdap = rdapDeferred.await() ?: RdapAnswer(null, null, true, "RDAP timeout")
-        val tls = tlsDeferred.await() ?: TlsAnswer(null, null, true, "TLS timeout")
-        val lists = listDeferred.await() ?: ListAnswer(null, false, "feeds loading")
-        val key = safeBrowsingKey()?.takeIf { it.isNotBlank() }
-        val safe = timed("Safe Browsing", host, tlsTimeoutMs) { lookup.safeBrowsing(finalUrl, key) }
-            ?: SafeBrowsingAnswer(false, "Safe Browsing timeout")
+        val dns = partial.dns ?: DnsAnswer(false, false, "DNS timeout", failed = true)
+        val rdap = partial.rdap ?: RdapAnswer(null, null, true, "RDAP timeout")
+        val tls = partial.tls ?: TlsAnswer(null, null, true, "TLS timeout")
+        val lists = partial.lists ?: ListAnswer(null, false, "feeds loading")
+        val safe = partial.safe ?: SafeBrowsingAnswer(false, "Safe Browsing timeout")
         val lookalikeOf = copycat ?: SiteAllowlist.lookalikeOf(host)
         val shortener = isShortenerLink(startUrl)
         val telegramLogin = isTelegramLogin(startUrl)
@@ -186,15 +212,24 @@ class SiteVerdictEngine(
         val aged = rdap.ageDays != null && rdap.ageDays > 365
         val badRedirect = redirects.chain.size > 5
         val listHit = lists.hit != null || safe.hit
+        // Branch order for judge():
+        // 1. scam-list or Safe Browsing hit -> SCAM_BLOCKED
+        // 2. lookalike and domain younger than 30 days -> SCAM_BLOCKED
+        // 3. lookalike, young domain, bad redirect, or NXDOMAIN -> SUSPICIOUS
+        // 4. scam lists not checked -> NOT_VERIFIED
+        // 5. official Telegram login URL -> LEGIT
+        // 6. Pandora allowlist -> LEGIT
+        // 7. domain older than 1 year, DNS resolved, clean redirect -> LEGIT
+        // 8. some checks completed but Legit rules did not pass -> SUSPICIOUS
+        // 9. otherwise, including every network check failed -> NOT_VERIFIED
         val label = when {
             listHit -> SiteLabel.SCAM_BLOCKED
             lookalikeOf != null && young -> SiteLabel.SCAM_BLOCKED
             lookalikeOf != null || young || badRedirect || dns.nxdomain -> SiteLabel.SUSPICIOUS
-            networkAllFailed && lookalikeOf == null -> SiteLabel.NOT_VERIFIED
-            !lists.checked && lookalikeOf == null -> SiteLabel.NOT_VERIFIED
-            telegramLogin && lists.hit == null -> SiteLabel.LEGIT
-            allowlisted && lists.hit == null -> SiteLabel.LEGIT
-            aged && lists.hit == null && dns.resolved && !dns.nxdomain && !redirects.failed -> SiteLabel.LEGIT
+            !lists.checked -> SiteLabel.NOT_VERIFIED
+            telegramLogin -> SiteLabel.LEGIT
+            allowlisted -> SiteLabel.LEGIT
+            aged && dns.resolved && !dns.nxdomain && !redirects.failed -> SiteLabel.LEGIT
             !networkAllFailed -> SiteLabel.SUSPICIOUS
             else -> SiteLabel.NOT_VERIFIED
         }
@@ -257,15 +292,15 @@ class SiteVerdictEngine(
         val started = nowMs()
         return try {
             val value = withTimeout(timeoutMs) { block() }
-            android.util.Log.i("PandoraLink", "check host=$host check=$check result=ok ms=${nowMs() - started}")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "check host=$host check=$check result=ok ms=${nowMs() - started}")
             value
         } catch (timeout: TimeoutCancellationException) {
-            android.util.Log.i("PandoraLink", "check host=$host check=$check result=TimeoutCancellationException ms=${nowMs() - started}")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "check host=$host check=$check result=TimeoutCancellationException ms=${nowMs() - started}")
             null
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
-            android.util.Log.i("PandoraLink", "check host=$host check=$check result=${error.javaClass.simpleName} ms=${nowMs() - started}")
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "check host=$host check=$check result=${error.javaClass.simpleName} ms=${nowMs() - started}")
             null
         }
     }
@@ -284,6 +319,15 @@ class SiteVerdictEngine(
         return path.startsWith("login")
     }
 
+    private class PartialChecks {
+        @Volatile var redirects: RedirectAnswer? = null
+        @Volatile var dns: DnsAnswer? = null
+        @Volatile var rdap: RdapAnswer? = null
+        @Volatile var tls: TlsAnswer? = null
+        @Volatile var lists: ListAnswer? = null
+        @Volatile var safe: SafeBrowsingAnswer? = null
+    }
+
     private fun unverified(url: String, host: String, detail: String) = SiteReport(
         url = url,
         finalUrl = url,
@@ -296,48 +340,18 @@ class SiteVerdictEngine(
 
     companion object {
         const val CACHE_MS = 24 * 60 * 60 * 1000L
-    }
-}
 
-object SiteAllowlist {
-    val HOSTS = setOf(
-        "squeezecoinhq.com",
-        "pandora.squeezecoinhq.com",
-        "derby.squeezecoinhq.com",
-        "google.com",
-        "t.me",
-        "discord.com",
-        "discord.gg",
-        "solana.com",
-        "jup.ag",
-        "meteora.ag",
-        "phantom.app",
-        "solflare.com",
-        "coinbase.com",
-        "instagram.com",
-        "youtube.com",
-        "youtu.be",
-        "x.com",
-        "twitter.com",
-        "tiktok.com",
-        "facebook.com",
-    )
-
-    fun matches(host: String): Boolean {
-        val h = Extractor.normalizeHost(host)
-        return HOSTS.any { h == it || (it != "t.me" && h.endsWith(".$it")) }
-    }
-
-    fun lookalike(host: String): Boolean = lookalikeOf(host) != null
-
-    fun lookalikeOf(host: String): String? {
-        val h = Extractor.normalizeHost(host)
-        if (matches(h)) return null
-        val label = h.substringBefore('.')
-        return (HOSTS + DomainMatcher.BRANDS).firstOrNull { brand ->
-            val target = brand.substringBefore('.')
-            if (label == target || target.length < 4) return@firstOrNull false
-            DomainMatcher.levenshtein(label, target) == 1 || (label.contains(target) && label != target)
+        fun unverifiedReport(url: String): SiteReport {
+            val host = Extractor.coalesceHost(url).ifBlank { url }
+            return SiteReport(
+                url = url,
+                finalUrl = url,
+                host = host,
+                label = SiteLabel.NOT_VERIFIED,
+                checks = listOf(SiteCheck("lookup", false, "Not verified yet · retry queued")),
+                chain = listOf(url),
+                why = "Not verified yet · retry queued",
+            )
         }
     }
 }

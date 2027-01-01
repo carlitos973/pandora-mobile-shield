@@ -109,6 +109,8 @@ fun PandoraRoot(
     var tab by remember { mutableIntStateOf(if (openReceipts) 2 else if (initialScan != null) 1 else 0) }
     var homeList by remember { mutableStateOf<HomeStatKind?>(null) }
     var openReceiptId by remember { mutableStateOf(initialReceiptId) }
+    var bugReportOpen by remember { mutableStateOf(false) }
+    var bugReceipt by remember { mutableStateOf<ReceiptEntity?>(null) }
     Scaffold(
         containerColor = Ink,
         topBar = {
@@ -136,7 +138,18 @@ fun PandoraRoot(
             val receiptRows by vm.receipts.collectAsState()
             val opened = receiptRows.firstOrNull { it.receiptId == openReceiptId }
             when {
-                opened != null -> ReceiptDetailScreen(opened, onBack = { openReceiptId = null })
+                bugReportOpen -> BugReportScreen(
+                    receipt = bugReceipt,
+                    onBack = { bugReportOpen = false; bugReceipt = null },
+                )
+                opened != null -> ReceiptDetailScreen(
+                    opened,
+                    onBack = { openReceiptId = null },
+                    onReport = {
+                        bugReceipt = opened
+                        bugReportOpen = true
+                    },
+                )
                 tab == 0 && homeList == HomeStatKind.LINKS -> LinksScannedScreen(
                     rows = LinksScannedViewModel.rows(receiptRows),
                     onBack = { homeList = null },
@@ -158,7 +171,18 @@ fun PandoraRoot(
                 tab == 1 -> ScanScreen(vm, initialScan)
                 tab == 2 -> ReceiptsScreen(vm, onOpen = { openReceiptId = it.receiptId })
                 tab == 3 -> ListsScreen(vm)
-                else -> SettingsScreen(vm, onRequestContacts, onRequestNotificationAccess, onRequestCallRole, onRequestVpn, onRequestOverlay)
+                else -> SettingsScreen(
+                    vm,
+                    onRequestContacts,
+                    onRequestNotificationAccess,
+                    onRequestCallRole,
+                    onRequestVpn,
+                    onRequestOverlay,
+                    onReportBug = {
+                        bugReceipt = null
+                        bugReportOpen = true
+                    },
+                )
             }
         }
     }
@@ -248,27 +272,54 @@ private fun LayerRow(title: String, on: Boolean, detail: String) {
 @Composable
 private fun ScanScreen(vm: ShieldViewModel, initial: String?) {
     var text by remember { mutableStateOf(initial.orEmpty()) }
+    var hit by remember { mutableStateOf<ScanHit?>(null) }
+    var inputSource by remember { mutableStateOf("paste") }
     val result by vm.lastScan.collectAsState()
     val busy by vm.busy.collectAsState()
     val err by vm.lastError.collectAsState()
     val counts by vm.counts.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding())) {
         Text("Paste a link, CA, transaction, or wallet address", color = Lemon, fontWeight = FontWeight.Bold)
-        Text("DNS ${counts.domainsBlocked} · links ${counts.linksScanned} · notifications ${counts.notificationsScanned} · calls ${counts.callsScreened} · CAs ${counts.casChecked}", color = Mute, fontSize = 12.sp)
+        Text(
+            "Same counts as Home · DNS blocks ${counts.domainsBlocked} · links scanned ${counts.linksScanned} · calls screened ${counts.callsScreened} · CAs checked ${counts.casChecked}",
+            color = Mute,
+            fontSize = 12.sp,
+        )
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = text,
-            onValueChange = { text = it },
+            onValueChange = {
+                text = it
+                inputSource = "paste"
+            },
             modifier = Modifier.fillMaxWidth().height(140.dp),
             placeholder = { Text("Mint, URL, or base64/base58 transaction") },
         )
         err?.let { Text(it, color = BlockRed, fontSize = 13.sp) }
         Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = { vm.scan(text, ScanKind.MANUAL) },
-            enabled = !busy,
-            colors = ButtonDefaults.buttonColors(containerColor = Lemon, contentColor = Color(0xFF1A1600)),
-        ) { Text(if (busy) "Checking…" else "Run Pandora check") }
+        ScanCaptureControls(
+            busy = busy,
+            onHit = { found ->
+                hit = found
+                text = found.selected
+                inputSource = found.source
+            },
+            onRun = { vm.scan(text, ScanKind.MANUAL, inputSource) },
+        )
+        hit?.let { current ->
+            ScanCandidateBar(
+                hit = current,
+                onPick = { value ->
+                    hit = current.copy(selected = value)
+                    text = value
+                },
+                onCheck = { vm.scan(current.selected, ScanKind.MANUAL, current.source) },
+                onEdit = {
+                    text = current.selected
+                    inputSource = current.source
+                },
+            )
+        }
         Spacer(Modifier.height(16.dp))
         result?.let { VerdictCard(it) }
     }
@@ -798,6 +849,7 @@ private fun SettingsScreen(
     onCallRole: () -> Unit,
     onVpn: () -> Unit,
     onOverlay: () -> Unit,
+    onReportBug: () -> Unit = {},
 ) {
     val s by vm.settings.collectAsState()
     val context = LocalContext.current
@@ -807,6 +859,7 @@ private fun SettingsScreen(
     ) == android.content.pm.PackageManager.PERMISSION_GRANTED
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Settings", color = Lemon, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        TextButton(onClick = onReportBug) { Text("🐞 Report a bug", color = Lemon) }
         Text(
             if (contactsGranted) "Contacts permission: granted" else "Contacts permission: not granted",
             color = if (contactsGranted) PassGreen else HoldAmber,
@@ -1042,7 +1095,7 @@ private fun HomeStatRow(
 }
 
 @Composable
-private fun ReceiptDetailScreen(row: ReceiptEntity, onBack: () -> Unit) {
+private fun ReceiptDetailScreen(row: ReceiptEntity, onBack: () -> Unit, onReport: () -> Unit = {}) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1057,5 +1110,6 @@ private fun ReceiptDetailScreen(row: ReceiptEntity, onBack: () -> Unit) {
         Text(row.reason, color = Cream, fontSize = 13.sp)
         Text(row.hash, color = Mute, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
         Text(row.json, color = Mute, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+        TextButton(onClick = onReport) { Text("Report wrong verdict", color = Lemon) }
     }
 }

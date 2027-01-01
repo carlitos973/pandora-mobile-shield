@@ -25,7 +25,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.DatagramPacket
@@ -142,9 +141,7 @@ class DnsShieldVpnService : VpnService() {
                 val settings = repo.settings.current()
                 val match = DomainMatcher.match(host, repo.blockedDomains(), repo.allowDomains())
                 if (match.blocked) {
-                    runBlocking {
-                        repo.scanDomainAndStore(host, ScanKind.DNS)
-                    }
+                    repo.scanDomainAndStore(host, ScanKind.DNS)
                     if (settings.nxdomain) DnsPacket.buildNxDomain(query) else DnsPacket.buildSinkhole(query)
                 } else {
                     val cached = repo.cachedSite(host)

@@ -11,6 +11,7 @@ object ShieldLog {
     fun e(msg: String, err: Throwable? = null) = write("E", msg, err)
 
     private fun write(level: String, msg: String, err: Throwable?) {
+        PandoraLog.record("$TAG $level $msg")
         try {
             val log = Class.forName("android.util.Log")
             when (level) {

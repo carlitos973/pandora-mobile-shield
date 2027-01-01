@@ -12,7 +12,7 @@ import com.squeezecoin.pandorashield.engine.ScanKind
 import com.squeezecoin.pandorashield.engine.ScanResult
 import com.squeezecoin.pandorashield.engine.VerdictMapper
 import com.squeezecoin.pandorashield.notify.AlertPoster
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 
 class ScamCallScreeningService : CallScreeningService() {
     override fun onScreenCall(callDetails: Call.Details) {
@@ -23,13 +23,12 @@ class ScamCallScreeningService : CallScreeningService() {
             null
         }
         val app = PandoraApp.instance
-        val decision = runBlocking {
-            val s = app.repo.settings.current()
-            if (!s.shieldEnabled || !s.callScreen) {
-                return@runBlocking com.squeezecoin.pandorashield.engine.CallDecision(
-                    CallAction.ALLOW, GateVerdict.PASS, "Call screening is off.", "Allowed",
-                )
-            }
+        val s = app.repo.settingsSnapshot
+        val decision = if (!s.shieldEnabled || !s.callScreen) {
+            com.squeezecoin.pandorashield.engine.CallDecision(
+                CallAction.ALLOW, GateVerdict.PASS, "Call screening is off.", "Allowed",
+            )
+        } else {
             ContactNameCache.ensureLoaded(this@ScamCallScreeningService)
             if (ContactNameCache.snapshot().isEmpty()) ContactNameCache.refresh(this@ScamCallScreeningService)
             val contacts = ContactNameCache.snapshot().flatMap { it.numbers }.ifEmpty { loadContacts().map { it.second } }
@@ -37,8 +36,8 @@ class ScamCallScreeningService : CallScreeningService() {
                 number = number,
                 verificationStatus = verification,
                 sdkInt = Build.VERSION.SDK_INT,
-                userBlocklist = app.repo.blockNumbers(),
-                userAllowlist = app.repo.allowNumbers(),
+                userBlocklist = app.repo.blockedNumberSnapshot,
+                userAllowlist = app.repo.allowedNumberSnapshot,
                 contacts = contacts,
                 filterNonContacts = s.filterNonContacts,
                 silenceUnknown = s.silenceUnknown,
@@ -80,24 +79,23 @@ class ScamCallScreeningService : CallScreeningService() {
             nextStep = VerdictMapper.nextStep(gate, ScanKind.CALL),
             flags = listOf(Flag(if (gate == GateVerdict.BLOCK) "red" else if (gate == GateVerdict.HOLD) "amber" else "ok", "call", decision.reason, "local")),
         )
-        val receipt = runBlocking { app.repo.storeCall(result) } ?: return
-        val screeningOn = runBlocking {
-            val s = app.repo.settings.current()
-            s.shieldEnabled && s.callScreen
-        }
+        val screeningOn = app.repo.settingsSnapshot.let { it.shieldEnabled && it.callScreen }
         if (!screeningOn) return
         val trusted = gate == GateVerdict.PASS
         val quiet = trusted && contactName != null
-        AlertPoster.postCallAlert(
-            this,
-            trusted = trusted,
-            contactName = contactName,
-            number = number,
-            receiptId = receipt.receiptId,
-            quiet = quiet,
-        )
-        if (!quiet) {
-            CallAlertOverlay.show(this, trusted, CallAlert.body(contactName, number), receipt.receiptId)
+        app.appScope.launch {
+            val receipt = app.repo.storeCall(result) ?: return@launch
+            AlertPoster.postCallAlert(
+                this@ScamCallScreeningService,
+                trusted = trusted,
+                contactName = contactName,
+                number = number,
+                receiptId = receipt.receiptId,
+                quiet = quiet,
+            )
+            if (!quiet) {
+                CallAlertOverlay.show(this@ScamCallScreeningService, trusted, CallAlert.body(contactName, number), receipt.receiptId)
+            }
         }
     }
 

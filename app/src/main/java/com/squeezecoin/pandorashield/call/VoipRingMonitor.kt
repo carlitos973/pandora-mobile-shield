@@ -65,7 +65,7 @@ object VoipRingMonitor {
         if (VoipRingSession.current(pkg) != null) return
         lastFallbackAt = now
         val appName = VoipCallParser.appName(pkg) ?: pkg
-        android.util.Log.i("PandoraVoip", "fallback ring pkg=$pkg reason=$why caller=${VoipCallParser.UNKNOWN_CALLER}")
+        com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "fallback ring pkg=$pkg reason=$why caller=${VoipCallParser.UNKNOWN_CALLER}")
         val notice = VoipCallNotice(appName, VoipCallParser.UNKNOWN_CALLER, null, true, pkg, missed = false)
         PandoraApp.instance.appScope.launch {
             VoipCallHandler.handle(context, "ring-fallback|$pkg", notice)

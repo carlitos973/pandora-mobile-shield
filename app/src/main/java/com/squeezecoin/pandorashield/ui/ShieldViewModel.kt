@@ -65,21 +65,23 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
     fun setPaidMcp(on: Boolean) = viewModelScope.launch { repo.settings.setPaidMcp(on) }
     fun setSafeBrowsingKey(value: String) = viewModelScope.launch { repo.settings.setSafeBrowsingKey(value) }
 
-    fun scan(text: String, kind: ScanKind = ScanKind.MANUAL) = viewModelScope.launch {
+    fun scan(text: String, kind: ScanKind = ScanKind.MANUAL, inputSource: String = "paste") = viewModelScope.launch {
         if (text.isBlank()) return@launch
         busy.value = true
         lastError.value = null
         try {
             val mint = text.trim()
-            if (com.squeezecoin.pandorashield.engine.Extractor.isSolanaAddress(mint)) {
-                val (result, receipt) = repo.scanMintProgressive(mint, kind) { partial ->
+            if (com.squeezecoin.pandorashield.engine.ScanCapture.isMint(mint) ||
+                com.squeezecoin.pandorashield.engine.Extractor.isSolanaAddress(mint)
+            ) {
+                val (result, receipt) = repo.scanMintProgressive(mint, kind, inputSource) { partial ->
                     lastScan.value = partial
                     busy.value = false
                 }
                 lastScan.value = result
                 lastReceiptId.value = receipt.receiptId
             } else {
-                val (result, receipt) = repo.scanAndStore(text, kind, localOnly = false)
+                val (result, receipt) = repo.scanAndStore(text, kind, localOnly = false, inputSource = inputSource)
                 lastScan.value = result
                 lastReceiptId.value = receipt.receiptId
             }
