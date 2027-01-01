@@ -113,13 +113,14 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         feedMutex.withLock { refreshLists() }
     }
 
-    override fun feedsReady(): Boolean {
-        loadCachedFeeds()
-        return listsReady
+    override fun feedsReady(): Boolean = listsReady
+
+    suspend fun ensureFeedsLoaded() = withContext(Dispatchers.IO) {
+        feedMutex.withLock { loadCachedFeedsLocked() }
     }
 
     override suspend fun lists(host: String): ListAnswer = withContext(Dispatchers.IO) {
-        loadCachedFeeds()
+        feedMutex.withLock { loadCachedFeedsLocked() }
         if (!listsReady) return@withContext ListAnswer(null, false, if (feedsLoading) "feeds loading" else "list unavailable")
         if (whitelist.any { host == it || host.endsWith(".$it") }) {
             return@withContext ListAnswer(null, true, "MetaMask whitelist")
@@ -161,31 +162,36 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     internal fun cachedBlockedHosts(): Set<String> = listHosts
     internal fun cachedWhitelistHosts(): Set<String> = whitelist
     internal fun feedStatusLine(): String = feedStatus
+    internal fun feedParseCount(): Int = feedParseCount.get()
+    internal fun unavailableFeeds(): Set<String> = unavailableFeedNames.toSet()
 
-    private fun loadCachedFeeds() {
+    private val feedParseCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private val unavailableFeedNames = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun loadCachedFeedsLocked() {
         if (listsReady) return
         val dir = cacheDir?.let { java.io.File(it, "scam-feeds") } ?: return
         val stamp = java.io.File(dir, "refreshed_at")
         val fresh = stamp.takeIf { it.exists() }?.readText()?.toLongOrNull() ?: return
         if (System.currentTimeMillis() - fresh >= SiteVerdictEngine.CACHE_MS) return
-        val cached = dir.listFiles()?.filter { it.name != "refreshed_at" }.orEmpty()
-        val parsed = cached.map { parseFeed(it.name, it.readText()) }
-        listHosts = parsed.flatMap { it.blocked }.toSet()
-        whitelist = parsed.flatMap { it.allowed }.toSet()
+        val loaded = readFeedDirectory(dir)
+        if (loaded.blocked.isEmpty() && loaded.allowed.isEmpty() && unavailableFeedNames.isNotEmpty()) {
+            feedStatus = "list unavailable"
+            return
+        }
+        listHosts = loaded.blocked
+        whitelist = loaded.allowed
         listsReady = true
         listLoadedAt = fresh
+        feedStatus = "feeds ready"
     }
 
     private fun restoreDiskFeeds(dir: java.io.File?) {
         if (dir == null) return
-        val cached = dir.listFiles()?.filter { it.name != "refreshed_at" }.orEmpty()
-        if (cached.isEmpty()) return
-        val parsed = cached.map { parseFeed(it.name, it.readText()) }
-        val blocked = parsed.flatMap { it.blocked }.toSet()
-        val allowed = parsed.flatMap { it.allowed }.toSet()
-        if (blocked.isEmpty() && allowed.isEmpty()) return
-        listHosts = blocked
-        whitelist = allowed
+        val loaded = readFeedDirectory(dir)
+        if (loaded.blocked.isEmpty() && loaded.allowed.isEmpty()) return
+        listHosts = loaded.blocked
+        whitelist = loaded.allowed
     }
 
     private fun refreshLists() {
@@ -194,9 +200,8 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         val stamp = dir?.let { java.io.File(it, "refreshed_at") }
         val fresh = stamp?.takeIf { it.exists() }?.readText()?.toLongOrNull()
         if (dir != null && fresh != null && System.currentTimeMillis() - fresh < SiteVerdictEngine.CACHE_MS) {
-            loadCachedFeeds()
-            listsReady = true
-            listLoadedAt = fresh
+            loadCachedFeedsLocked()
+            if (listsReady) listLoadedAt = fresh
             return
         }
         feedsLoading = true
@@ -207,10 +212,23 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         LIST_URLS.forEachIndexed { index, url ->
             val body = feedFetcher(url) ?: return@forEachIndexed
             any = true
-            val parsed = parseFeed(url, body)
+            val file = dir?.let { java.io.File(it, "feed-$index.txt") }
+            val parsed = try {
+                if (file != null) {
+                    file.writeText(body)
+                    parseFeedFile(file, url)
+                } else {
+                    parseFeed(url, body)
+                }
+            } catch (oom: OutOfMemoryError) {
+                markFeedUnavailable("feed-$index.txt", oom)
+                FeedHosts(emptySet())
+            } catch (error: Throwable) {
+                markFeedUnavailable("feed-$index.txt", error)
+                FeedHosts(emptySet())
+            }
             hosts += parsed.blocked
             allowed += parsed.allowed
-            dir?.let { java.io.File(it, "feed-$index.txt").writeText(body) }
         }
         val emptyDownload = hosts.isEmpty() && allowed.isEmpty()
         val hadGoodCache = listHosts.isNotEmpty() || whitelist.isNotEmpty()
@@ -220,6 +238,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             listsReady = true
             listLoadedAt = System.currentTimeMillis()
             stamp?.writeText(listLoadedAt.toString())
+            dir?.let { writeCompactHosts(it, hosts, allowed) }
             feedStatus = "feeds ready"
         } else {
             if (!hadGoodCache) restoreDiskFeeds(dir)
@@ -228,6 +247,69 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             if (kept) listsReady = true
         }
         feedsLoading = false
+    }
+
+    private fun readFeedDirectory(dir: java.io.File): FeedHosts {
+        val compactBlocked = java.io.File(dir, COMPACT_BLOCKED)
+        val compactAllowed = java.io.File(dir, COMPACT_ALLOWED)
+        if (compactBlocked.exists()) {
+            return FeedHosts(readHostLines(compactBlocked), if (compactAllowed.exists()) readHostLines(compactAllowed) else emptySet())
+        }
+        val blocked = mutableSetOf<String>()
+        val allowed = mutableSetOf<String>()
+        rawFeedFiles(dir).forEach { file ->
+            val parsed = try {
+                parseFeedFile(file, file.name)
+            } catch (oom: OutOfMemoryError) {
+                markFeedUnavailable(file.name, oom)
+                FeedHosts(emptySet())
+            } catch (error: Throwable) {
+                markFeedUnavailable(file.name, error)
+                FeedHosts(emptySet())
+            }
+            blocked += parsed.blocked
+            allowed += parsed.allowed
+        }
+        if (blocked.isNotEmpty() || allowed.isNotEmpty()) writeCompactHosts(dir, blocked, allowed)
+        return FeedHosts(blocked, allowed)
+    }
+
+    private fun rawFeedFiles(dir: java.io.File): List<java.io.File> =
+        dir.listFiles()?.filter { file ->
+            file.isFile && file.name != "refreshed_at" && file.name != COMPACT_BLOCKED && file.name != COMPACT_ALLOWED &&
+                !file.name.endsWith(".unavailable")
+        }.orEmpty()
+
+    private fun parseFeedFile(file: java.io.File, source: String): FeedHosts {
+        feedParseCount.incrementAndGet()
+        val first = firstNonWhitespace(file)
+        return when {
+            source.contains("eth-phishing-detect") || first == '{' -> parseMetaMaskFile(file)
+            source.contains("scamsniffer") || first == '[' -> FeedHosts(readJsonArrayHosts(file))
+            else -> FeedHosts(readPlainHosts(file))
+        }
+    }
+
+    private fun firstNonWhitespace(file: java.io.File): Char? {
+        file.bufferedReader().use { reader ->
+            while (true) {
+                val token = reader.read()
+                if (token < 0) return null
+                val ch = token.toChar()
+                if (!ch.isWhitespace()) return ch
+            }
+        }
+    }
+
+    private fun markFeedUnavailable(name: String, error: Throwable) {
+        unavailableFeedNames += name
+        com.squeezecoin.pandorashield.engine.PandoraLog.i(
+            "PandoraLink",
+            "feed unavailable name=$name ${error.javaClass.simpleName}: ${error.message}",
+        )
+        cacheDir?.let { root ->
+            runCatching { java.io.File(java.io.File(root, "scam-feeds"), "$name.unavailable").writeText(error.javaClass.simpleName) }
+        }
     }
 
     private fun hop(url: String): String? {
@@ -323,6 +405,58 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             }
         }
 
+        const val COMPACT_BLOCKED = "blocked.hosts"
+        const val COMPACT_ALLOWED = "whitelist.hosts"
+
+        fun parseMetaMaskFile(file: java.io.File): FeedHosts {
+            val blocked = mutableSetOf<String>()
+            val allowed = mutableSetOf<String>()
+            file.bufferedReader().use { reader ->
+                val text = StreamJson(reader)
+                text.readObjectHosts(blocked, allowed)
+            }
+            return FeedHosts(blocked, allowed)
+        }
+
+        fun readJsonArrayHosts(file: java.io.File): Set<String> {
+            val out = mutableSetOf<String>()
+            file.bufferedReader().use { reader -> StreamJson(reader).readArrayHosts(out) }
+            return out
+        }
+
+        fun readPlainHosts(file: java.io.File): Set<String> {
+            val out = mutableSetOf<String>()
+            file.bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    val clean = line.substringBefore('#').trim()
+                    if (clean.isEmpty()) return@forEach
+                    Extractor.hostOf(clean.removePrefix("0.0.0.0 ").removePrefix("127.0.0.1 "))?.let { out += it }
+                    Extractor.links(clean).forEach { out += it.host }
+                }
+            }
+            return out
+        }
+
+        fun readHostLines(file: java.io.File): Set<String> {
+            val out = mutableSetOf<String>()
+            file.bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    val host = line.trim().lowercase()
+                    if (host.isNotEmpty()) out += host
+                }
+            }
+            return out
+        }
+
+        fun writeCompactHosts(dir: java.io.File, blocked: Set<String>, allowed: Set<String>) {
+            java.io.File(dir, COMPACT_BLOCKED).bufferedWriter().use { writer ->
+                blocked.forEach { writer.appendLine(it) }
+            }
+            java.io.File(dir, COMPACT_ALLOWED).bufferedWriter().use { writer ->
+                allowed.forEach { writer.appendLine(it) }
+            }
+        }
+
         fun hostsFrom(body: String): Set<String> {
             val out = mutableSetOf<String>()
             val trimmed = body.trim()
@@ -338,5 +472,131 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             }
             return out
         }
+    }
+}
+
+/**
+ * Streams quoted host strings out of a JSON object or array without building a
+ * full JSON tree or holding the whole feed as one String.
+ */
+private class StreamJson(private val reader: java.io.Reader) {
+    private var pushed: Int = Int.MIN_VALUE
+
+    fun readObjectHosts(blocked: MutableSet<String>, allowed: MutableSet<String>) {
+        skipWs()
+        if (next() != '{'.code) return
+        while (true) {
+            skipWs()
+            val token = next()
+            if (token == '}'.code || token < 0) return
+            if (token == ','.code) continue
+            if (token != '"'.code) continue
+            val key = readStringBody()
+            skipWs()
+            if (next() != ':'.code) continue
+            skipWs()
+            when (key) {
+                "blacklist", "domains", "blocklist" -> readArrayHosts(blocked)
+                "whitelist" -> readArrayHosts(allowed)
+                else -> skipValue()
+            }
+        }
+    }
+
+    fun readArrayHosts(out: MutableSet<String>) {
+        skipWs()
+        if (peek() != '['.code) {
+            skipValue()
+            return
+        }
+        next()
+        while (true) {
+            skipWs()
+            val token = next()
+            if (token == ']'.code || token < 0) return
+            if (token == ','.code) continue
+            if (token == '"'.code) {
+                val value = readStringBody().trim().lowercase()
+                Extractor.hostOf(value)?.let { out += it }
+            } else {
+                unread(token)
+                skipValue()
+            }
+        }
+    }
+
+    private fun skipValue() {
+        skipWs()
+        when (val token = next()) {
+            '"'.code -> readStringBody()
+            '{'.code -> {
+                var depth = 1
+                while (depth > 0) {
+                    when (next()) {
+                        '{'.code -> depth++
+                        '}'.code -> depth--
+                        '"'.code -> readStringBody()
+                        -1 -> return
+                    }
+                }
+            }
+            '['.code -> {
+                var depth = 1
+                while (depth > 0) {
+                    when (next()) {
+                        '['.code -> depth++
+                        ']'.code -> depth--
+                        '"'.code -> readStringBody()
+                        -1 -> return
+                    }
+                }
+            }
+            else -> {
+                if (token < 0) return
+                while (true) {
+                    val next = peek()
+                    if (next < 0 || next == ','.code || next == '}'.code || next == ']'.code) return
+                    next()
+                }
+            }
+        }
+    }
+
+    private fun readStringBody(): String {
+        val out = StringBuilder()
+        while (true) {
+            val token = next()
+            if (token < 0 || token == '"'.code) return out.toString()
+            if (token == '\\'.code) {
+                val escaped = next()
+                if (escaped >= 0) out.append(escaped.toChar())
+            } else {
+                out.append(token.toChar())
+            }
+        }
+    }
+
+    private fun skipWs() {
+        while (true) {
+            val token = peek()
+            if (token < 0 || !token.toChar().isWhitespace()) return
+            next()
+        }
+    }
+
+    private fun peek(): Int {
+        if (pushed != Int.MIN_VALUE) return pushed
+        pushed = reader.read()
+        return pushed
+    }
+
+    private fun next(): Int {
+        val token = peek()
+        pushed = Int.MIN_VALUE
+        return token
+    }
+
+    private fun unread(token: Int) {
+        pushed = token
     }
 }

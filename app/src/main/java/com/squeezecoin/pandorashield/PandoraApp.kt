@@ -30,12 +30,13 @@ class PandoraApp : Application() {
         appScope.launch {
             try {
                 repo.refreshScamFeeds()
+                repo.rejudgeUnverifiedLinks()
                 while (true) {
                     kotlinx.coroutines.delay(24 * 60 * 60 * 1000L)
                     repo.refreshScamFeeds()
                 }
-            } catch (error: Exception) {
-                ShieldLog.e("Scam feed refresh failed", error)
+            } catch (error: Throwable) {
+                ShieldLog.e("Scam feed refresh failed", error as? Exception ?: Exception(error))
             }
         }
         appScope.launch {
@@ -43,7 +44,6 @@ class PandoraApp : Application() {
                 repo.seedBlocklistIfNeeded()
                 val contacts = com.squeezecoin.pandorashield.call.ContactNameCache.ensureLoaded(this@PandoraApp)
                 repo.repairCallHistory(contacts)
-                repo.rejudgeUnverifiedLinks()
             } catch (error: Exception) {
                 ShieldLog.e("Blocklist seed failed", error)
             }

@@ -150,6 +150,12 @@ class ShieldRepository(private val context: Context) {
         (siteEngineLookup()).refreshFeeds()
     }
 
+    suspend fun ensureFeedsLoaded() {
+        liveLookup.ensureFeedsLoaded()
+    }
+
+    fun feedsReady(): Boolean = liveLookup.feedsReady()
+
     private fun siteEngineLookup() = liveLookup
 
     fun cachedSite(host: String): com.squeezecoin.pandorashield.engine.SiteReport? = siteEngine.cached(host)
@@ -160,6 +166,11 @@ class ShieldRepository(private val context: Context) {
     private val verifyQueue = com.squeezecoin.pandorashield.engine.SiteVerifyQueue(
         scope = lookupScope,
         cap = BACKLOG_CAP,
+        verify = { url -> verifySite(url) },
+    )
+    private val rejudgeQueue = com.squeezecoin.pandorashield.engine.SiteVerifyQueue(
+        scope = lookupScope,
+        cap = REJUDGE_CAP,
         verify = { url -> verifySite(url) },
     )
 
@@ -419,12 +430,13 @@ class ShieldRepository(private val context: Context) {
     }
 
     suspend fun rejudgeUnverifiedLinks() = withContext(Dispatchers.IO) {
+        ensureFeedsLoaded()
         val rows = com.squeezecoin.pandorashield.engine.LinkReceiptRepair.pending(db.receipts().all())
         rows.forEach { row ->
             val url = row.subject
             val link = com.squeezecoin.pandorashield.engine.LinkReceiptRepair.foundLink(url)
             val sender = HomeStats.linkSender(row)
-            verifySiteLater(url) { report ->
+            rejudgeQueue.submit(url) { report ->
                 val result = siteScanResult(report, link, sender)
                 replaceLinkScan(row.receiptId, result, row.packageName.orEmpty())
             }
@@ -543,5 +555,6 @@ class ShieldRepository(private val context: Context) {
 
     companion object {
         const val BACKLOG_CAP = 48
+        const val REJUDGE_CAP = 4
     }
 }

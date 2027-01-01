@@ -52,21 +52,21 @@ class BugReportTest {
             body = "report body",
             reportFile = "pandora-bug-report.txt",
             screenshotFile = "screenshot.png",
-            versionName = "4o6-debug",
-            versionCode = 21,
+            versionName = "4o7-debug",
+            versionCode = 22,
         )
         assertThat(plan.to).isEqualTo("gitlawbmercenary@proton.me")
-        assertThat(plan.subject).isEqualTo("Pandora bug: wrong verdict (4o6)")
-        assertThat(plan.versionName).isEqualTo("4o6-debug")
-        assertThat(plan.versionCode).isEqualTo(21)
+        assertThat(plan.subject).isEqualTo("Pandora bug: wrong verdict (4o7)")
+        assertThat(plan.versionName).isEqualTo("4o7-debug")
+        assertThat(plan.versionCode).isEqualTo(22)
         assertThat(plan.action).isEqualTo("android.intent.action.SEND_MULTIPLE")
         assertThat(plan.mimeType).isEqualTo("*/*")
         assertThat(plan.attachments).containsExactly("pandora-bug-report.txt", "screenshot.png").inOrder()
-        val single = BugReportBuilder.sendPlan("scan failed", "body", "pandora-bug-report.txt", null, "4o6-debug", 21)
+        val single = BugReportBuilder.sendPlan("scan failed", "body", "pandora-bug-report.txt", null, "4o7-debug", 22)
         assertThat(single.action).isEqualTo("android.intent.action.SEND")
         assertThat(single.mimeType).isEqualTo("text/plain")
         assertThat(single.attachments).containsExactly("pandora-bug-report.txt")
-        assertThat(single.subject).contains("(4o6)")
+        assertThat(single.subject).contains("(4o7)")
     }
 
     @Test
@@ -81,7 +81,7 @@ class BugReportTest {
             logs = emptyList(),
         )
         val plan = BugReportBuilder.sendPlan("wrong verdict", preview, "pandora-bug-report.txt", null, version, code)
-        assertThat(version).contains("4o6")
+        assertThat(version).contains("4o7")
         assertThat(preview).contains(version)
         assertThat(preview).contains("($code)")
         assertThat(plan.subject).contains(version.removeSuffix("-debug"))

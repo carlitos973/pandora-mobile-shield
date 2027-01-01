@@ -48,7 +48,7 @@ class SiteVerifyQueue(
                 verify(url)
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 SiteVerdictEngine.unverifiedReport(url)
             }
             onDone(report)
