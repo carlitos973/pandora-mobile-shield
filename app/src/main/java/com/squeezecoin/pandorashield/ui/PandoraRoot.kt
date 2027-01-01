@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBars
@@ -251,11 +253,10 @@ fun VerdictCard(result: ScanResult) {
                 Text(result.pandoraVerdict, color = Color(0xFF10140A))
                 result.receiptHash?.let { hash ->
                     Spacer(Modifier.height(8.dp))
-                    Text(hash, color = Color(0xFF10140A), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                    Text(
-                        result.anchorSignature?.let { "Anchor $it" } ?: "Not anchored",
-                        color = Color(0xFF10140A),
-                        fontSize = 12.sp,
+                    ReceiptHashBlock(
+                        hash = hash,
+                        anchor = result.anchorSignature,
+                        ink = Color(0xFF10140A),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = {
@@ -345,23 +346,27 @@ private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
             v,
             "Main pool",
             "main pool",
-            v.mainPoolLiquidityUsd?.let { usd ->
-                val dex = v.mainPoolDex ?: "pool"
-                val addr = v.mainPoolAddress?.let { shortAddr(it) } ?: ""
-                "$" + "%,.0f".format(usd) + " · $dex" + if (addr.isNotBlank()) " · $addr" else ""
-            },
+            v.mainPoolLiquidityUsd?.let { usd -> "$" + "%,.0f".format(usd) },
             if (v.mainPoolLiquidityUsd != null) "ok" else null,
-        ),
+        ).let { cell ->
+            val dex = v.mainPoolDex ?: "pool"
+            val addr = v.mainPoolAddress?.let { shortAddr(it) }.orEmpty()
+            val detail = listOf(dex, addr).filter { it.isNotBlank() }.joinToString(" · ")
+            if (detail.isBlank()) cell else cell.copy(detail = detail)
+        },
         checkedVital(
             v,
             "Age",
             "age hours",
             v.firstPoolAgeHours?.let { age ->
-                val ago = com.squeezecoin.pandorashield.engine.TokenRules.ago(age)
-                if (v.launchDate != null) "${v.launchDate} · $ago" else ago
+                v.launchDate ?: com.squeezecoin.pandorashield.engine.TokenRules.ago(age)
             },
             v.firstPoolAgeHours?.let { if (it < 2) "red" else if (it < 24) "amber" else "ok" },
-        ),
+        ).let { cell ->
+            val age = v.firstPoolAgeHours ?: return@let cell
+            val ago = com.squeezecoin.pandorashield.engine.TokenRules.ago(age)
+            if (v.launchDate == null) cell else cell.copy(detail = ago)
+        },
         checkedVital(v, "Price", "price", v.priceUsd?.let { com.squeezecoin.pandorashield.engine.LiquidityMath.formatPrice(it) }, if (v.priceUsd != null) "ok" else null),
         checkedVital(v, "FDV", "fdv", v.fdvUsd?.let { "$" + "%,.0f".format(it) }, if (v.fdvUsd != null) "ok" else null),
         checkedVital(v, "Market cap", "market cap", v.marketCapUsd?.let { "$" + "%,.0f".format(it) }, if (v.marketCapUsd != null) "ok" else null),
@@ -383,25 +388,44 @@ private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
         checkedVital(v, "LP lock", "lp lock", v.lpStatus, if (v.lpStatus == "burned" || v.lpStatus == "locked") "ok" else "amber"),
     )
     cells.chunked(2).forEach { row ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             row.forEach { cell ->
-                val c = when (cell.level) {
-                    "red" -> BlockRed
-                    "amber" -> HoldAmber
-                    "ok" -> PassGreen
-                    else -> Mute
-                }
                 val caution = cell.level == "caution"
+                val (primary, detail) = if (caution) cell.value to cell.detail else splitVitalValue(cell.value).let { split ->
+                    split.first to (cell.detail ?: split.second)
+                }
                 Card(
-                    Modifier.weight(1f),
+                    Modifier.weight(1f).fillMaxHeight(),
                     colors = CardDefaults.cardColors(containerColor = if (caution) Color(0xFF3A2A10) else Color(0xFF1C2330)),
                     shape = RoundedCornerShape(10.dp),
                     border = if (caution) androidx.compose.foundation.BorderStroke(1.dp, HoldAmber) else null,
                 ) {
-                    Column(Modifier.padding(10.dp)) {
-                        Text(cell.value, color = if (caution) HoldAmber else Cream, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Column(
+                        Modifier
+                            .fillMaxHeight()
+                            .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 12.dp),
+                    ) {
+                        Text(
+                            primary,
+                            color = if (caution) HoldAmber else Cream,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                        )
+                        detail?.let {
+                            Text(it, color = Mute, fontSize = 11.sp)
+                        }
                         Text(cell.label, color = Mute, fontSize = 11.sp)
-                        cell.reason?.let { Text(it, color = if (caution) HoldAmber else Mute, fontSize = 10.sp) }
+                        cell.reason?.let {
+                            Text(
+                                it,
+                                color = if (caution) HoldAmber else Mute,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -410,7 +434,37 @@ private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
     }
 }
 
-private data class VitalCell(val label: String, val value: String, val level: String?, val reason: String? = null)
+@Composable
+private fun ReceiptHashBlock(hash: String, anchor: String?, ink: Color) {
+    val (line1, line2) = receiptHashLines(hash)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(ink.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            Text(line1, color = ink, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+            if (line2.isNotEmpty()) {
+                Text(line2, color = ink, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+            }
+        }
+        Text(
+            anchor?.let { "Anchor $it" } ?: "Not anchored",
+            color = ink.copy(alpha = 0.72f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+private data class VitalCell(
+    val label: String,
+    val value: String,
+    val level: String?,
+    val reason: String? = null,
+    val detail: String? = null,
+)
 private fun vital(label: String, value: String?, level: String?) =
     VitalCell(label, value ?: "unavailable", level)
 
@@ -468,7 +522,7 @@ private fun ReceiptActions(result: ScanResult, context: android.content.Context)
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Receipt", color = Color(0xFF1A1600), fontWeight = FontWeight.Bold)
             Text(id, color = Color(0xFF1A1600), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-            Text(hash, color = Color(0xFF1A1600), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+            ReceiptHashBlock(hash = hash, anchor = result.anchorSignature, ink = Color(0xFF1A1600))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = {
                     val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
