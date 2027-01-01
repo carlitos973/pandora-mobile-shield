@@ -9,6 +9,11 @@ interface TokenVitalsClient {
     val name: String
     val paid: Boolean
     suspend fun fetch(mint: String): TokenVitals
+    suspend fun fetchProgressive(mint: String, onUpdate: suspend (TokenVitals) -> Unit): TokenVitals {
+        val vitals = fetch(mint)
+        onUpdate(vitals)
+        return vitals
+    }
 }
 
 interface PandoraEngineClient {

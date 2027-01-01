@@ -19,18 +19,18 @@ data class HttpResult(
 
 object HttpJson {
     val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
         .followRedirects(true)
         .build()
 
-    suspend fun get(url: String, http: OkHttpClient = client, retries: Int = 3): HttpResult = withContext(Dispatchers.IO) {
+    suspend fun get(url: String, http: OkHttpClient = client, retries: Int = 2): HttpResult = withContext(Dispatchers.IO) {
         requestWithRetry(url, null, http, retries)
     }
 
-    suspend fun post(url: String, body: String, http: OkHttpClient = client, retries: Int = 3): HttpResult = withContext(Dispatchers.IO) {
+    suspend fun post(url: String, body: String, http: OkHttpClient = client, retries: Int = 1): HttpResult = withContext(Dispatchers.IO) {
         requestWithRetry(url, body, http, retries)
     }
 
@@ -69,7 +69,7 @@ object HttpJson {
             val call = http.newCall(builder.build())
             val watchdog = Thread {
                 try {
-                    Thread.sleep(25_000)
+                    Thread.sleep(8_000)
                     call.cancel()
                 } catch (_: InterruptedException) {
                 }

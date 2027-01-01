@@ -1,5 +1,11 @@
 package com.squeezecoin.pandorashield.engine
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
 /**
  * Re-values pool vaults from chain. A feed reserve more than 2x the on-chain
  * value is marked stale and dropped from liquidity.
@@ -14,20 +20,36 @@ class PoolChainVerifier(
         solPriceUsd: Double?,
     ): List<PoolView> {
         if (tokenPriceUsd == null) return pools
-        return pools.map { pool ->
-            val address = pool.address ?: return@map pool
+        val gate = Semaphore(6)
+        return coroutineScope {
+            pools.map { pool ->
+                async {
+                    gate.withPermit { verifyOne(pool, tokenMint, tokenPriceUsd, solPriceUsd) }
+                }
+            }.awaitAll()
+        }
+    }
+
+    private suspend fun verifyOne(
+        pool: PoolView,
+        tokenMint: String,
+        tokenPriceUsd: Double,
+        solPriceUsd: Double?,
+    ): PoolView {
+        return pool.let { pool ->
+            val address = pool.address ?: return@let pool
             if ((pool.reserveUsd ?: 0.0) < LiquidityMath.DUST_USD && (pool.dexLiquidityUsd ?: 0.0) < LiquidityMath.DUST_USD) {
-                return@map pool
+                return@let pool
             }
             // Only pools that can count toward tradable liquidity need a vault read.
-            if (LiquidityMath.isBondingCurve(pool.dex)) return@map pool
+            if (LiquidityMath.isBondingCurve(pool.dex)) return@let pool
             if (!LiquidityMath.isRealQuote(pool.quoteSymbol ?: LiquidityMath.quoteSymbolFromName(pool.name), pool.quoteMint)) {
-                return@map pool
+                return@let pool
             }
             val vaults = vaultsFor(address, tokenMint, pool.quoteMint)
             if (vaults.isEmpty()) {
                 ShieldLog.w("No vaults resolved for pool $address")
-                return@map pool.copy(note = "on-chain vaults unavailable")
+                return@let pool.copy(note = "on-chain vaults unavailable")
             }
             var tokenAmt = 0.0
             var quoteAmt = 0.0

@@ -14,8 +14,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         UserNumber::class,
         ReceiptEntity::class,
         CounterEntity::class,
+        GenesisEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -24,6 +25,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun numbers(): UserNumberDao
     abstract fun receipts(): ReceiptDao
     abstract fun counters(): CounterDao
+    abstract fun genesis(): GenesisDao
 
     companion object {
         @Volatile private var instance: AppDatabase? = null
@@ -113,13 +115,29 @@ abstract class AppDatabase : RoomDatabase() {
             "CREATE UNIQUE INDEX IF NOT EXISTS index_receipts_dedupeKey ON receipts(dedupeKey)",
         )
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS genesis_cache (
+                        mint TEXT NOT NULL PRIMARY KEY,
+                        signature TEXT NOT NULL,
+                        blockTimeSec INTEGER NOT NULL,
+                        launchDate TEXT NOT NULL,
+                        source TEXT NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun get(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "pandora-shield.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3, MIGRATION_3_4)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .build().also { instance = it }
             }

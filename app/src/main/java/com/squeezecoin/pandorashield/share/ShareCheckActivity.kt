@@ -83,8 +83,16 @@ class ShareCheckActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             try {
-                val (scan, _) = PandoraApp.instance.repo.scanAndStore(text, ScanKind.SHARE, localOnly = false)
-                result = scan
+                val mint = text.trim()
+                if (com.squeezecoin.pandorashield.engine.Extractor.isSolanaAddress(mint)) {
+                    val (scan, _) = PandoraApp.instance.repo.scanMintProgressive(mint, ScanKind.SHARE) { partial ->
+                        result = partial
+                    }
+                    result = scan
+                } else {
+                    val (scan, _) = PandoraApp.instance.repo.scanAndStore(text, ScanKind.SHARE, localOnly = false)
+                    result = scan
+                }
             } catch (e: Exception) {
                 ShieldLog.e("Share check failed", e)
                 error = "Scan failed: ${e.javaClass.simpleName}: ${e.message}"

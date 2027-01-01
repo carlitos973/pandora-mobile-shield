@@ -68,9 +68,19 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
         busy.value = true
         lastError.value = null
         try {
-            val (result, receipt) = repo.scanAndStore(text, kind, localOnly = false)
-            lastScan.value = result
-            lastReceiptId.value = receipt.receiptId
+            val mint = text.trim()
+            if (com.squeezecoin.pandorashield.engine.Extractor.isSolanaAddress(mint)) {
+                val (result, receipt) = repo.scanMintProgressive(mint, kind) { partial ->
+                    lastScan.value = partial
+                    busy.value = false
+                }
+                lastScan.value = result
+                lastReceiptId.value = receipt.receiptId
+            } else {
+                val (result, receipt) = repo.scanAndStore(text, kind, localOnly = false)
+                lastScan.value = result
+                lastReceiptId.value = receipt.receiptId
+            }
         } catch (e: Exception) {
             lastError.value = "${e.javaClass.simpleName}: ${e.message}"
             com.squeezecoin.pandorashield.engine.ShieldLog.e("Scan failed", e)

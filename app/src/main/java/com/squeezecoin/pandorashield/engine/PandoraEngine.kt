@@ -74,19 +74,39 @@ class PandoraEngine(
         )
     }
 
-    suspend fun scanMint(mint: String, kind: ScanKind): ScanResult {
-        val flags = mutableListOf<Flag>()
-        val gaps = mutableListOf<String>()
+    suspend fun scanMint(mint: String, kind: ScanKind): ScanResult =
+        scanMintProgressive(mint, kind) {}
+
+    suspend fun scanMintProgressive(
+        mint: String,
+        kind: ScanKind,
+        onUpdate: suspend (ScanResult) -> Unit,
+    ): ScanResult {
         if (!Extractor.isSolanaAddress(mint)) {
             return hold(kind, mint, "Not a Solana address (expected base58, 32-44 characters).")
         }
+        var latest = hold(kind, mint, "Checking safety vitals.")
+        try {
+            vitalsClient.fetchProgressive(mint) { vitals ->
+                latest = judgeMint(mint, kind, vitals)
+                onUpdate(latest)
+            }
+        } catch (e: Exception) {
+            latest = judgeMint(
+                mint,
+                kind,
+                TokenVitals(mint, source = vitalsClient.name, gaps = listOf("Vitals fetch failed (${e.javaClass.simpleName}).")),
+            )
+            onUpdate(latest)
+        }
+        return latest
+    }
+
+    private suspend fun judgeMint(mint: String, kind: ScanKind, vitals: TokenVitals): ScanResult {
+        val flags = mutableListOf<Flag>()
+        val gaps = mutableListOf<String>()
         if (knownBadMints.any { it.equals(mint, ignoreCase = false) }) {
             flags += Flag("red", "known_bad_mint", "This mint is on Pandora's local known-bad list.", "local")
-        }
-        val vitals = try {
-            vitalsClient.fetch(mint)
-        } catch (e: Exception) {
-            TokenVitals(mint, source = vitalsClient.name, gaps = listOf("Vitals fetch failed (${e.javaClass.simpleName})."))
         }
         gaps += vitals.gaps
         flags += TokenRules.flags(confirmedOnly(vitals))
@@ -98,11 +118,23 @@ class PandoraEngine(
         flags += TokenRules.engineFlags(engine)
         if (!engine.available) gaps += "Pandora engine scam-program trace not included: ${engine.reason ?: "not run"}."
         val judged = confirmedOnly(vitals)
-        val coreMissing = listOf(judged.firstPoolAgeHours, judged.liquidityUsd).count { it == null }
+        val safetyPending = vitals.pendingFields.any { it in SAFETY_FIELDS }
+        val safetyMissing = listOf(
+            judged.liquidityUsd,
+            judged.priceUsd,
+            judged.supply,
+            judged.mintAuthority,
+            judged.freezeAuthority,
+        ).count { it == null } + if (vitals.mint in LiquidityMath.ISSUER_STABLECOINS || vitals.checks.any { it.field == "top10" && it.status == "confirmed" }) 0 else 1
+        val coreMissing = when {
+            vitals.source == "local" || vitals.source == "none" -> 0
+            safetyPending || safetyMissing > 0 -> 2
+            else -> 0
+        }
         val (pandora, gate) = if (flags.any { it.level == "red" }) {
             "HIGH RISK" to GateVerdict.BLOCK
         } else {
-            VerdictMapper.tokenLevel(flags, if (vitals.source == "local" || vitals.source == "none") 0 else coreMissing)
+            VerdictMapper.tokenLevel(flags, coreMissing)
         }
         fun unconfirmed(field: String) = vitals.checks.any { it.field == field && it.status != "confirmed" }
         if (unconfirmed("liquidity") || vitals.liquidityUsd == null && vitals.checks.isNotEmpty()) {
@@ -130,6 +162,7 @@ class PandoraEngine(
             vitals = vitals,
             engine = engine,
             gaps = gaps,
+            checksComplete = vitals.pendingFields.isEmpty(),
         )
     }
 
@@ -295,5 +328,6 @@ class PandoraEngine(
 
     companion object {
         val KNOWN_BAD_MINTS = emptySet<String>()
+        private val SAFETY_FIELDS = setOf("mint authority", "freeze authority", "liquidity", "price", "supply", "fdv", "top10")
     }
 }

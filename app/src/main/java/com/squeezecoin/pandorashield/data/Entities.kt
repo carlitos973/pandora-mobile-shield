@@ -55,3 +55,12 @@ data class CounterEntity(
     @PrimaryKey val key: String,
     val value: Long,
 )
+
+@Entity(tableName = "genesis_cache")
+data class GenesisEntity(
+    @PrimaryKey val mint: String,
+    val signature: String,
+    val blockTimeSec: Long,
+    val launchDate: String,
+    val source: String,
+)

@@ -17,18 +17,32 @@ class CompositeVitalsClient(
     private val cache: VitalsCache = VitalsCache(null),
     private val chain: PoolChainVerifier = PoolChainVerifier(rpc),
     private val lp: LpLockChecker = LpLockChecker(rpc),
+    private val genesisStore: GenesisStore = MemoryGenesisStore,
 ) : TokenVitalsClient {
     override val name = "free-composite"
     override val paid = false
 
-    override suspend fun fetch(mint: String): TokenVitals = coroutineScope {
+    override suspend fun fetch(mint: String): TokenVitals = fetchInternal(mint, settleSlow = true)
+
+    override suspend fun fetchProgressive(mint: String, onUpdate: suspend (TokenVitals) -> Unit): TokenVitals {
+        val first = fetchInternal(mint, settleSlow = false)
+        onUpdate(first)
+        if (first.pendingFields.isEmpty()) return first
+        val settled = fetchInternal(mint, settleSlow = true)
+        onUpdate(settled)
+        return settled
+    }
+
+    private suspend fun fetchInternal(mint: String, settleSlow: Boolean): TokenVitals = coroutineScope {
         val geckoD = async { gecko.fetch(mint) }
         val dexD = async { dex.fetch(mint) }
         val mintD = async { rpc.mintAccount(mint) }
         val supplyD = async { rpc.supplyDetail(mint) }
         val rugD = async { rug.fetch(mint) }
         val jupD = async { jupiter.priceUsd(mint) }
-        val holdersChainD = async { rpc.holderCountOnChain(mint) }
+        val holdersChainD = async { if (settleSlow) rpc.holderCountOnChain(mint) else HolderCountLookup(error = "verifying holders") }
+        val solPriceD = async { solPriceUsd() }
+        val pumpD = async { rpc.pumpBondingCurve(mint) }
 
         val g = geckoD.await()
         val d = dexD.await()
@@ -37,14 +51,23 @@ class CompositeVitalsClient(
         val r = rugD.await()
         val jupPrice = jupD.await()
         val poolForLaunch = (d.pools + g.pools).mapNotNull { it.address }.firstOrNull()
-        val launch = launchTime(mint, poolForLaunch)
+        val cachedLaunch = cachedLaunch(mint)
+        var launch = when {
+            cachedLaunch != null -> cachedLaunch
+            !settleSlow -> LaunchLookup(error = "verifying genesis")
+            else -> launchTime(mint, poolForLaunch, deadlineMs = System.currentTimeMillis() + GENESIS_BUDGET_MS).let { found ->
+                if (found.blockTimeSec == null && found.error == "genesis walk budget reached") {
+                    launchTime(mint, poolForLaunch, deadlineMs = System.currentTimeMillis() + GENESIS_CONTINUE_MS)
+                } else found
+            }
+        }
         val chainHolders = holdersChainD.await()
         val issuerStablecoin = mint in LiquidityMath.ISSUER_STABLECOINS
-        var largest = if (issuerStablecoin) {
-            HolderSnapshot(true, top10Pct = null)
-        } else {
-            rpc.largestAccounts(mint, supply.rawAmount ?: m.supply)
+        val largestD = async {
+            if (issuerStablecoin) HolderSnapshot(true, top10Pct = null)
+            else rpc.largestAccounts(mint, supply.rawAmount ?: m.supply)
         }
+        var largest = largestD.await()
         if (!issuerStablecoin && !largest.ok && r.holders.addresses.size >= 10) {
             val verified = rpc.top10FromAccounts(r.holders.addresses, supply.rawAmount ?: m.supply)
             if (verified.ok) largest = verified
@@ -61,8 +84,8 @@ class CompositeVitalsClient(
         sources += SourceStatus("Solana RPC largest accounts", largest.ok, largest.error ?: "ok")
         sources += SourceStatus("RugCheck holders", r.holders.ok, r.holders.error ?: r.error ?: "ok")
 
-        val solPrice = solPriceUsd()
-        val pumpCurve = rpc.pumpBondingCurve(mint)
+        val solPrice = solPriceD.await()
+        val pumpCurve = pumpD.await()
         val feedPrice = g.priceUsd ?: d.priceUsd ?: jupPrice
         val verifiedGecko = if (g.ok) chain.verify(g.pools, mint, feedPrice, solPrice) else emptyList()
         val verifiedDex = if (d.ok) chain.verify(d.pools, mint, feedPrice, solPrice) else emptyList()
@@ -118,7 +141,9 @@ class CompositeVitalsClient(
         val ageCheck = if (ageHours != null) {
             val feedAge = d.firstPoolAgeHours ?: g.firstPoolAgeHours
             ageHours to VitalCheck(
-                "age hours", "confirmed", trim(ageHours), "Genesis Block", launchDate ?: trim(ageHours),
+                "age hours", "confirmed", trim(ageHours),
+                if (launch.error == "cached") "Genesis Block (cached)" else "Genesis Block",
+                launchDate ?: trim(ageHours),
                 if (feedAge != null) "pool feeds" else null,
                 feedAge?.let { trim(it) },
                 "Launch time is the oldest signature of the metadata account, or the mint if metadata is absent.",
@@ -127,11 +152,11 @@ class CompositeVitalsClient(
             val feed = d.firstPoolAgeHours ?: g.firstPoolAgeHours
             feed to VitalCheck(
                 "age hours",
-                "missing",
+                if (launch.error == "verifying genesis") "verifying" else "missing",
                 feed?.let { trim(it) } ?: "unavailable",
-                "Genesis Block",
+                "DexScreener/GeckoTerminal",
                 "unavailable",
-                note = launch.error ?: "Mint genesis blockTime was not available from free RPC.",
+                note = if (launch.error == "verifying genesis") "verifying genesis…" else (launch.error ?: "Mint genesis blockTime was not available from free RPC."),
             )
         }
 
@@ -232,7 +257,6 @@ class CompositeVitalsClient(
             bondingCurveUsd = liq.bondingCurveUsd ?: g.bondingCurveUsd,
             volumeH24Usd = g.volumeH24Usd ?: d.volumeH24Usd,
             firstPoolAgeHours = ageCheck.first,
-            launchDate = launchDate,
             launchSignature = launch.signature,
             mainPoolDex = mainPool?.dex,
             mainPoolAddress = mainPool?.address,
@@ -251,6 +275,13 @@ class CompositeVitalsClient(
             gaps = gaps,
             sources = sources,
             checks = checks,
+            pendingFields = buildSet {
+                if (launch.blockTimeSec == null && launch.error == "verifying genesis") add("age hours")
+                if (chainHolders.error == "verifying holders") add("holders")
+                if (!largest.ok && largest.error == "verifying top-10") add("top10")
+            },
+            genesisPending = launch.blockTimeSec == null && launch.error == "verifying genesis",
+            launchDate = launchDate ?: feedLaunchDate(d.firstPoolAgeHours ?: g.firstPoolAgeHours),
         )
         val usable = live.liquidityUsd != null || live.priceUsd != null || live.mintAuthority != null
         if (usable) {
@@ -267,11 +298,42 @@ class CompositeVitalsClient(
         live
     }
 
-    private suspend fun launchTime(mint: String, poolAddress: String?): LaunchLookup {
-        LaunchCache.get(mint)?.let { return LaunchLookup(blockTimeSec = it) }
-        val found = rpc.launchLookup(mint, poolAddress)
-        found.blockTimeSec?.let { LaunchCache.put(mint, it) }
+    private suspend fun cachedLaunch(mint: String): LaunchLookup? {
+        KnownGenesis.lookup(mint)?.let {
+            return LaunchLookup(signature = it.signature, blockTimeSec = it.blockTimeSec, error = "cached")
+        }
+        genesisStore.get(mint)?.let {
+            LaunchCache.put(mint, it.blockTimeSec)
+            return LaunchLookup(signature = it.signature, blockTimeSec = it.blockTimeSec, error = "cached")
+        }
+        LaunchCache.get(mint)?.let { return LaunchLookup(blockTimeSec = it, error = "cached") }
+        return null
+    }
+
+    private suspend fun launchTime(mint: String, poolAddress: String?, deadlineMs: Long = Long.MAX_VALUE): LaunchLookup {
+        cachedLaunch(mint)?.let { return it }
+        val found = rpc.launchLookup(mint, poolAddress, deadlineMs = deadlineMs)
+        val time = found.blockTimeSec
+        val signature = found.signature
+        if (time != null && signature != null) {
+            LaunchCache.put(mint, time)
+            genesisStore.put(
+                GenesisRecord(
+                    mint = mint,
+                    signature = signature,
+                    blockTimeSec = time,
+                    launchDate = LAUNCH_FMT.format(Instant.ofEpochSecond(time)),
+                    source = "Genesis Block",
+                ),
+            )
+        }
         return found
+    }
+
+    private fun feedLaunchDate(ageHours: Double?): String? {
+        if (ageHours == null) return null
+        val sec = (System.currentTimeMillis() / 1000.0 - ageHours * 3600.0).toLong()
+        return LAUNCH_FMT.format(Instant.ofEpochSecond(sec))
     }
 
     private fun pumpCurveUsd(
@@ -365,6 +427,8 @@ class CompositeVitalsClient(
 
     companion object {
         const val PRICE_TOLERANCE = 0.05
+        const val GENESIS_BUDGET_MS = 30_000L
+        const val GENESIS_CONTINUE_MS = 180_000L
         private val LAUNCH_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC)
     }
 }

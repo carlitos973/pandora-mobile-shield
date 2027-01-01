@@ -59,6 +59,8 @@ data class TokenVitals(
     val excludedPools: List<ExcludedPool> = emptyList(),
     val supply: String? = null,
     val fromCache: Boolean = false,
+    val pendingFields: Set<String> = emptySet(),
+    val genesisPending: Boolean = false,
 )
 
 data class ExcludedPool(
@@ -121,6 +123,7 @@ data class ScanResult(
     val receiptHash: String? = null,
     val receiptJson: String? = null,
     val anchorSignature: String? = null,
+    val checksComplete: Boolean = true,
 )
 
 data class CallDecision(

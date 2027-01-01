@@ -105,7 +105,12 @@ class SolanaRpcClient(
      * Token-2022 metadata, and only then the mint. A pruned RPC that returns
      * a short page is not treated as genesis.
      */
-    suspend fun launchLookup(mint: String, poolAddress: String?, maxPages: Int = 800): LaunchLookup {
+    suspend fun launchLookup(
+        mint: String,
+        poolAddress: String?,
+        maxPages: Int = 800,
+        deadlineMs: Long = Long.MAX_VALUE,
+    ): LaunchLookup {
         val candidates = mutableListOf<Pair<String, String>>()
         SolanaPda.metadata(mint)?.let { candidates += "metadata" to it }
         SolanaPda.masterEdition(mint)?.let { candidates += "edition" to it }
@@ -114,7 +119,7 @@ class SolanaRpcClient(
         if (!poolAddress.isNullOrBlank()) candidates += "pool" to poolAddress
         var lastError = "No genesis signature found"
         for ((label, address) in candidates) {
-            val found = walkSignatures(address, maxPages)
+            val found = walkSignatures(address, maxPages, deadlineMs)
             if (found.blockTimeSec != null) {
                 return found.copy(error = null)
             }
@@ -128,18 +133,18 @@ class SolanaRpcClient(
         return LaunchLookup(error = lastError)
     }
 
-    private suspend fun walkSignatures(address: String, maxPages: Int): LaunchLookup {
+    private suspend fun walkSignatures(address: String, maxPages: Int, deadlineMs: Long): LaunchLookup {
         var before: String? = null
         var oldestSig: String? = null
         var oldestSlot: Long? = null
         var oldestTime: Long? = null
         var pages = 0
         while (pages < maxPages) {
-            var page = signaturePage(address, before)
-            if (page == null) {
-                try { Thread.sleep(1_500) } catch (_: InterruptedException) { }
-                page = signaturePage(address, before)
+            if (System.currentTimeMillis() >= deadlineMs) {
+                return LaunchLookup(signature = oldestSig, pages = pages, error = "genesis walk budget reached")
             }
+            var page = signaturePage(address, before)
+            if (page == null) page = signaturePage(address, before)
             if (page == null) return LaunchLookup(signature = oldestSig, error = "signature page unavailable")
             if (page.length() == 0) break
             val last = page.optJSONObject(page.length() - 1)
@@ -176,13 +181,11 @@ class SolanaRpcClient(
         val opts = JSONObject().put("limit", 1000)
         if (before != null) opts.put("before", before)
         var best: JSONArray? = null
-        var sawEmpty = false
-        var sawAnswer = false
         val archival = listOf(
             "https://api.mainnet-beta.solana.com",
             "https://api.mainnet.solana.com",
         )
-        for (endpoint in archival + endpoints.filter { it !in archival }) {
+        for (endpoint in (archival + endpoints.filter { it !in archival }).take(3)) {
             val payload = JSONObject()
                 .put("jsonrpc", "2.0")
                 .put("id", 1)
@@ -190,37 +193,28 @@ class SolanaRpcClient(
                 .put("params", JSONArray().put(address).put(opts))
                 .toString()
             val body = HttpJson.post(endpoint, payload, retries = 1)
-            val arr = body.json?.optJSONArray("result")
-            if (arr == null) continue
-            sawAnswer = true
+            val arr = body.json?.optJSONArray("result") ?: continue
             if (arr.length() == 1000) return arr
-            if (arr.length() == 0) sawEmpty = true
-            else if (best == null || arr.length() > best.length()) best = arr
+            if (arr.length() > 0 && (best == null || arr.length() > best.length())) best = arr
+            if (arr.length() == 0 && best == null) best = arr
+            if (best != null && best.length() < 1000) break
         }
-        if (best != null && best.length() == 1000) return best
-        // A short or empty page is the end only when an archival endpoint says nothing older exists.
-        val cursor = best?.optJSONObject(best.length() - 1)?.optString("signature") ?: before
-        var archivalEmpty = false
-        for (endpoint in archival) {
-            val next = JSONObject().put("limit", 1000)
-            if (!cursor.isNullOrBlank() && best != null) next.put("before", cursor)
-            else if (!before.isNullOrBlank()) next.put("before", before)
-            val payload = JSONObject()
-                .put("jsonrpc", "2.0")
-                .put("id", 1)
-                .put("method", "getSignaturesForAddress")
-                .put("params", JSONArray().put(address).put(next))
-                .toString()
-            var arr = HttpJson.post(endpoint, payload, retries = 2).json?.optJSONArray("result")
-            if (arr == null) {
-                try { Thread.sleep(800) } catch (_: InterruptedException) { }
-                arr = HttpJson.post(endpoint, payload, retries = 1).json?.optJSONArray("result")
-            }
-            if (arr != null && arr.length() > 0) return arr
-            if (arr != null && arr.length() == 0) archivalEmpty = true
-        }
-        if (!archivalEmpty) return null
-        return best ?: JSONArray()
+        if (best == null) return null
+        if (best.length() == 1000) return best
+        // A short page is the end only when an archival endpoint says nothing older exists.
+        val cursor = best.optJSONObject(best.length() - 1)?.optString("signature") ?: before
+        val next = JSONObject().put("limit", 1)
+        if (!cursor.isNullOrBlank()) next.put("before", cursor)
+        val payload = JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("id", 1)
+            .put("method", "getSignaturesForAddress")
+            .put("params", JSONArray().put(address).put(next))
+            .toString()
+        val confirm = HttpJson.post(archival.first(), payload, retries = 1).json?.optJSONArray("result")
+        if (confirm != null && confirm.length() > 0) return best
+        if (confirm != null && confirm.length() == 0) return best
+        return best
     }
 
     private suspend fun blockTime(slot: Long): Long? {
@@ -273,12 +267,11 @@ class SolanaRpcClient(
             .put("params", JSONArray().put(program).put(cfg))
             .toString()
         var body = HttpResult(false, error = "no RPC endpoint", url = endpoints.first())
-        for (endpoint in endpoints) {
-            body = HttpJson.postCapped(endpoint, payload, maxBytes = 12_000_000, retries = 2)
+        for (endpoint in endpoints.take(3)) {
+            body = HttpJson.postCapped(endpoint, payload, maxBytes = 12_000_000, retries = 1)
             if (body.ok && body.json?.has("error") != true) break
             val rpcErr = body.json?.optJSONObject("error")?.optString("message")
             if (rpcErr != null) body = body.copy(ok = false, error = "RPC getProgramAccounts at $endpoint: $rpcErr")
-            backoff(body.status)
         }
         if (!body.ok) {
             return HolderCountLookup(error = "holder count needs an indexer; free RPC blocks getProgramAccounts for this token")
@@ -345,16 +338,7 @@ class SolanaRpcClient(
     suspend fun largestAccounts(mint: String, supplyAmount: String?): HolderSnapshot {
         LargestCache.get(mint)?.let { return it }
         var body = HttpResult(false, error = "largest accounts unavailable", url = endpoints.first())
-        repeat(6) { attempt ->
-            body = rpcOn(listOf("https://solana-mainnet.gateway.tatum.io"), "getTokenLargestAccounts", JSONArray().put(mint))
-            val n = body.json?.optJSONObject("result")?.optJSONArray("value")?.length() ?: 0
-            if (body.ok && n > 0) return@repeat
-            try { Thread.sleep(20_000L + (Math.random() * 500).toLong()) } catch (_: InterruptedException) { }
-        }
-        val got = body.json?.optJSONObject("result")?.optJSONArray("value")?.length() ?: 0
-        if (!body.ok || got == 0) {
-            body = rpcOn(largestEndpoints, "getTokenLargestAccounts", JSONArray().put(mint))
-        }
+        body = rpcOn(largestEndpoints.take(3), "getTokenLargestAccounts", JSONArray().put(mint))
         if (!body.ok) return HolderSnapshot(false, body.error)
         val arr = body.json?.optJSONObject("result")?.optJSONArray("value")
             ?: return HolderSnapshot(false, body.json?.optJSONObject("error")?.optString("message") ?: "No largest accounts")
@@ -605,17 +589,17 @@ class SolanaRpcClient(
         return last
     }
 
-    private suspend fun rpc(method: String, params: JSONArray, retries: Int = 3): HttpResult {
+    private suspend fun rpc(method: String, params: JSONArray, retries: Int = 1): HttpResult {
         var last = HttpResult(false, error = "no RPC endpoint", url = endpoints.first())
         val ordered = preferredEndpoint?.let { pref -> listOf(pref) + endpoints.filter { it != pref } } ?: endpoints
-        for (endpoint in ordered) {
+        for (endpoint in ordered.take(3)) {
             val payload = JSONObject()
                 .put("jsonrpc", "2.0")
                 .put("id", 1)
                 .put("method", method)
                 .put("params", params)
                 .toString()
-            last = HttpJson.post(endpoint, payload, retries = retries)
+            last = HttpJson.post(endpoint, payload, retries = retries.coerceAtMost(1))
             if (last.ok && last.json?.has("error") != true) {
                 preferredEndpoint = endpoint
                 return last

@@ -81,6 +81,26 @@ class ShieldRepository(private val context: Context) {
         )
     }
 
+    suspend fun scanMintProgressive(
+        mint: String,
+        kind: ScanKind,
+        onUpdate: suspend (ScanResult) -> Unit,
+    ): Pair<ScanResult, ReceiptEntity> = withContext(Dispatchers.IO) {
+        val eng = engine()
+        var stored: ReceiptEntity? = null
+        val finalResult = eng.scanMintProgressive(mint, kind) { partial ->
+            if (partial.checksComplete) {
+                stored = store(partial, eng, sourceKindFor(kind))
+                onUpdate(partial.copy(receiptId = stored!!.receiptId, receiptHash = stored!!.hash, receiptJson = stored!!.json))
+            } else {
+                onUpdate(partial)
+            }
+        }
+        val row = stored ?: store(finalResult, eng, sourceKindFor(kind)).also { bump(kind) }
+        if (stored != null) bump(kind)
+        finalResult.copy(receiptId = row.receiptId, receiptHash = row.hash, receiptJson = row.json, checksComplete = true) to row
+    }
+
     suspend fun scanAndStore(
         text: String,
         kind: ScanKind,
@@ -254,7 +274,10 @@ class ShieldRepository(private val context: Context) {
 
     private fun vitalsClient(s: ShieldSettings): TokenVitalsClient = when {
         s.paidCoinGecko && s.coinGeckoKey.isNotBlank() -> CoinGeckoProClient(s.coinGeckoKey)
-        s.freeVitals -> CompositeVitalsClient(cache = VitalsCache(File(context.filesDir, "vitals-cache.json")))
+        s.freeVitals -> CompositeVitalsClient(
+            cache = VitalsCache(File(context.filesDir, "vitals-cache.json")),
+            genesisStore = RoomGenesisStore(db),
+        )
         else -> LocalOnlyVitalsClient()
     }
 

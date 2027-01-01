@@ -251,6 +251,10 @@ fun VerdictCard(result: ScanResult) {
                 Text(result.gate.name, color = Color(0xFF10140A), fontWeight = FontWeight.Black, fontSize = 28.sp)
                 Text(result.headline, color = Color(0xFF10140A), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Text(result.pandoraVerdict, color = Color(0xFF10140A))
+                if (!result.checksComplete) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Receipt updates when checks finish", color = Color(0xFF10140A), fontSize = 12.sp)
+                }
                 result.receiptHash?.let { hash ->
                     Spacer(Modifier.height(8.dp))
                     ReceiptHashBlock(
@@ -475,6 +479,11 @@ private fun checkedVital(
     value: String?,
     riskLevel: String?,
 ): VitalCell {
+    if (field != null && field in v.pendingFields) {
+        val pendingNote = if (field == "age hours") "verifying genesis…" else "verifying…"
+        val shown = value ?: pendingNote
+        return VitalCell(label, shown, "caution", pendingNote)
+    }
     if (value == null) return VitalCell(label, "Unconfirmed", "caution")
     val check = field?.let { f -> v.checks.firstOrNull { it.field == f } }
     val confirmed = check?.status == "confirmed"
@@ -492,6 +501,9 @@ private fun shortAddr(value: String): String =
     if (value.length <= 10) value else value.take(4) + "…" + value.takeLast(4)
 
 private fun top10Vital(v: com.squeezecoin.pandorashield.engine.TokenVitals): VitalCell {
+    if ("top10" in v.pendingFields) {
+        return VitalCell("Top 10", "verifying…", "caution", "verifying…")
+    }
     val check = v.checks.firstOrNull { it.field == "top10" }
     if (check?.status == "confirmed" && check.valueA == com.squeezecoin.pandorashield.engine.LiquidityMath.STABLECOIN_TOP10) {
         return VitalCell("Top 10", com.squeezecoin.pandorashield.engine.LiquidityMath.STABLECOIN_TOP10, "ok", com.squeezecoin.pandorashield.engine.LiquidityMath.STABLECOIN_TOP10)
@@ -500,6 +512,9 @@ private fun top10Vital(v: com.squeezecoin.pandorashield.engine.TokenVitals): Vit
 }
 
 private fun holderVital(v: com.squeezecoin.pandorashield.engine.TokenVitals): VitalCell {
+    if ("holders" in v.pendingFields) {
+        return VitalCell("Holders", v.holdersCount?.toString() ?: "verifying…", "caution", "verifying…")
+    }
     val check = v.checks.firstOrNull { it.field == "holders" }
     val value = v.holdersCount?.toString()
     if (check?.status == "confirmed" && value != null) {
