@@ -137,6 +137,12 @@ object VoipCallParser {
         if (isChatSummary(facts)) {
             return VoipParseDecision(null, "chat summary")
         }
+        if (CallJunkFilter.isJunkNotification(facts.title, facts.text, facts.callPerson) ||
+            CallJunkFilter.isDiscordChannelMessage(facts.titleBig) ||
+            CallJunkFilter.isDiscordChannelMessage(facts.remoteText)
+        ) {
+            return VoipParseDecision(null, "not a call")
+        }
         val missedText = looksMissed(ownCallText(facts))
         val discordRing = isDiscordRing(facts)
         val ringing = (isRinging(facts, callStyle, ongoing) || discordRing) && !missedText

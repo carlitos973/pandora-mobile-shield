@@ -39,6 +39,20 @@ class FeedParseTest {
         assertThat(answer.hit).isEqualTo("cached-evil.example")
         dir.deleteRecursively()
     }
+
+    @Test
+    fun emptyFreshCacheIsNotRefetchedAndFailedFetchKeepsWhitelist() = runBlocking<Unit> {
+        val dir = File.createTempFile("pandora-empty", "").apply { delete(); mkdirs() }
+        val feeds = File(dir, "scam-feeds").apply { mkdirs() }
+        File(feeds, "feed-0.txt").writeText("""{"blacklist":[],"whitelist":["safe.example"]}""")
+        File(feeds, "refreshed_at").writeText(System.currentTimeMillis().toString())
+        val lookup = LiveSiteLookup(dir)
+        lookup.refreshFeeds()
+        val answer = lookup.lists("safe.example")
+        assertThat(answer.checked).isTrue()
+        assertThat(answer.detail).isEqualTo("MetaMask whitelist")
+        dir.deleteRecursively()
+    }
 }
 
 private class UnavailableListLookup : SiteLookup {

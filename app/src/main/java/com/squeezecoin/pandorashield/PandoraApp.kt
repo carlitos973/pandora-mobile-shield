@@ -29,6 +29,17 @@ class PandoraApp : Application() {
         com.squeezecoin.pandorashield.call.VoipRingMonitor.start(this)
         appScope.launch {
             try {
+                repo.refreshScamFeeds()
+                while (true) {
+                    kotlinx.coroutines.delay(24 * 60 * 60 * 1000L)
+                    repo.refreshScamFeeds()
+                }
+            } catch (error: Exception) {
+                ShieldLog.e("Scam feed refresh failed", error)
+            }
+        }
+        appScope.launch {
+            try {
                 repo.seedBlocklistIfNeeded()
                 val contacts = com.squeezecoin.pandorashield.call.ContactNameCache.ensureLoaded(this@PandoraApp)
                 repo.repairCallHistory(contacts)

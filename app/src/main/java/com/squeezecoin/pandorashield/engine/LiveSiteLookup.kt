@@ -1,6 +1,8 @@
 package com.squeezecoin.pandorashield.engine
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -107,9 +109,18 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         }
     }
 
+    override suspend fun refreshFeeds() = withContext(Dispatchers.IO) {
+        feedMutex.withLock { refreshLists() }
+    }
+
+    override fun feedsReady(): Boolean {
+        loadCachedFeeds()
+        return listsReady
+    }
+
     override suspend fun lists(host: String): ListAnswer = withContext(Dispatchers.IO) {
-        refreshLists()
-        if (!listsReady) return@withContext ListAnswer(null, false, "list unavailable")
+        loadCachedFeeds()
+        if (!listsReady) return@withContext ListAnswer(null, false, if (feedsLoading) "feeds loading" else "list unavailable")
         if (whitelist.any { host == it || host.endsWith(".$it") }) {
             return@withContext ListAnswer(null, true, "MetaMask whitelist")
         }
@@ -136,41 +147,87 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         SafeBrowsingAnswer(hit, if (hit) "Safe Browsing hit" else "Safe Browsing clean")
     }
 
+    @Volatile private var feedsLoading = false
+    @Volatile private var feedStatus = "feeds loading"
+    private val feedMutex = Mutex()
+    @Volatile internal var feedFetcher: (String) -> String? = { url -> get(url, "*/*") }
+
+    internal fun markFeedsStaleForTest() {
+        listLoadedAt = 0L
+        listsReady = false
+        cacheDir?.let { java.io.File(java.io.File(it, "scam-feeds"), "refreshed_at").writeText("1") }
+    }
+
+    internal fun cachedBlockedHosts(): Set<String> = listHosts
+    internal fun cachedWhitelistHosts(): Set<String> = whitelist
+    internal fun feedStatusLine(): String = feedStatus
+
+    private fun loadCachedFeeds() {
+        if (listsReady) return
+        val dir = cacheDir?.let { java.io.File(it, "scam-feeds") } ?: return
+        val stamp = java.io.File(dir, "refreshed_at")
+        val fresh = stamp.takeIf { it.exists() }?.readText()?.toLongOrNull() ?: return
+        if (System.currentTimeMillis() - fresh >= SiteVerdictEngine.CACHE_MS) return
+        val cached = dir.listFiles()?.filter { it.name != "refreshed_at" }.orEmpty()
+        val parsed = cached.map { parseFeed(it.name, it.readText()) }
+        listHosts = parsed.flatMap { it.blocked }.toSet()
+        whitelist = parsed.flatMap { it.allowed }.toSet()
+        listsReady = true
+        listLoadedAt = fresh
+    }
+
+    private fun restoreDiskFeeds(dir: java.io.File?) {
+        if (dir == null) return
+        val cached = dir.listFiles()?.filter { it.name != "refreshed_at" }.orEmpty()
+        if (cached.isEmpty()) return
+        val parsed = cached.map { parseFeed(it.name, it.readText()) }
+        val blocked = parsed.flatMap { it.blocked }.toSet()
+        val allowed = parsed.flatMap { it.allowed }.toSet()
+        if (blocked.isEmpty() && allowed.isEmpty()) return
+        listHosts = blocked
+        whitelist = allowed
+    }
+
     private fun refreshLists() {
         if (listsReady && System.currentTimeMillis() - listLoadedAt < SiteVerdictEngine.CACHE_MS) return
         val dir = cacheDir?.let { java.io.File(it, "scam-feeds").apply { mkdirs() } }
         val stamp = dir?.let { java.io.File(it, "refreshed_at") }
         val fresh = stamp?.takeIf { it.exists() }?.readText()?.toLongOrNull()
         if (dir != null && fresh != null && System.currentTimeMillis() - fresh < SiteVerdictEngine.CACHE_MS) {
-            val cached = dir.listFiles()?.filter { it.name != "refreshed_at" }.orEmpty()
-            val parsed = cached.map { parseFeed(it.name, it.readText()) }
-            val hosts = parsed.flatMap { it.blocked }.toSet()
-            whitelist = parsed.flatMap { it.allowed }.toSet()
-            if (hosts.isNotEmpty()) {
-                listHosts = hosts
-                listsReady = true
-                listLoadedAt = fresh
-                return
-            }
+            loadCachedFeeds()
+            listsReady = true
+            listLoadedAt = fresh
+            return
         }
+        feedsLoading = true
+        feedStatus = "feeds loading"
         val hosts = mutableSetOf<String>()
         val allowed = mutableSetOf<String>()
         var any = false
         LIST_URLS.forEachIndexed { index, url ->
-            val body = get(url, "*/*") ?: return@forEachIndexed
+            val body = feedFetcher(url) ?: return@forEachIndexed
             any = true
             val parsed = parseFeed(url, body)
             hosts += parsed.blocked
             allowed += parsed.allowed
             dir?.let { java.io.File(it, "feed-$index.txt").writeText(body) }
         }
-        whitelist = allowed
-        if (any) {
+        val emptyDownload = hosts.isEmpty() && allowed.isEmpty()
+        val hadGoodCache = listHosts.isNotEmpty() || whitelist.isNotEmpty()
+        if (any && !(emptyDownload && hadGoodCache)) {
+            whitelist = allowed
             listHosts = hosts
             listsReady = true
             listLoadedAt = System.currentTimeMillis()
             stamp?.writeText(listLoadedAt.toString())
+            feedStatus = "feeds ready"
+        } else {
+            if (!hadGoodCache) restoreDiskFeeds(dir)
+            val kept = listHosts.isNotEmpty() || whitelist.isNotEmpty()
+            feedStatus = if (kept) "feeds kept previous cache" else "list unavailable"
+            if (kept) listsReady = true
         }
+        feedsLoading = false
     }
 
     private fun hop(url: String): String? {

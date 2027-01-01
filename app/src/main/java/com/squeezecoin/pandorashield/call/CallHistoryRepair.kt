@@ -19,7 +19,10 @@ object CallHistoryRepair {
         val kept = mutableListOf<ReceiptEntity>()
         rows.filter { it.kind == "CALL" || it.sourceKind == "PSTN_CALL" || it.sourceKind == "VOIP_CALL" }
             .forEach { row ->
-                if (CallStatusFilter.isStatusCallRow(row.subject, row.reason, row.headline) || isDialerVoipRow(row)) {
+                if (CallStatusFilter.isStatusCallRow(row.subject, row.reason, row.headline) ||
+                    isDialerVoipRow(row) ||
+                    CallJunkFilter.isJunkCallRow(row)
+                ) {
                     delete += row.receiptId
                 } else {
                     kept += try {
@@ -56,8 +59,11 @@ object CallHistoryRepair {
         if (!row.packageName.isNullOrBlank()) return row
         if (row.sourceKind == "PSTN_CALL") return row
         if (row.kind != "CALL" && row.sourceKind != "VOIP_CALL") return row
-        if (row.headline.startsWith("Earlier build")) return row
-        return row.copy(headline = "Earlier build · ${row.headline.ifBlank { "call" }}")
+        if (row.headline.startsWith("Old build row") || row.headline.startsWith("Earlier build")) {
+            return if (row.headline.startsWith("Old build row")) row
+            else row.copy(headline = "Old build row")
+        }
+        return row.copy(headline = "Old build row")
     }
 
     fun reevaluate(row: ReceiptEntity, contacts: List<ContactNameRecord>): ReceiptEntity {

@@ -168,10 +168,55 @@ object Extractor {
     }
 
     fun normalizeHost(host: String): String {
-        var h = host.trim().lowercase().trim('.')
+        var h = host.trim().lowercase().trim('/')
+        h = h.substringBefore('/').substringBefore('?').substringBefore('#')
+        h = h.substringAfter('@')
+        h = h.substringBefore(':')
+        h = h.trim('.')
         if (h.startsWith("www.")) h = h.removePrefix("www.")
         return h
     }
+
+    /** Host key used to coalesce and cache site checks. Subdomains stay distinct. */
+    fun coalesceHost(urlOrHost: String): String {
+        val host = hostOf(urlOrHost) ?: normalizeHost(urlOrHost)
+        return normalizeHost(host)
+    }
+
+    /**
+     * URL key with tracking parameters removed. Host normalization still applies.
+     * Distinct hosts, including oginstagram.com vs instagram.com, stay distinct.
+     */
+    fun coalesceUrl(url: String): String {
+        val trimmed = url.trim().trimEnd('/')
+        val host = coalesceHost(trimmed)
+        val withoutScheme = trimmed
+            .removePrefix("https://").removePrefix("http://")
+            .removePrefix("HTTPS://").removePrefix("HTTP://")
+        val pathAndQuery = withoutScheme.substringAfter('/', missingDelimiterValue = "")
+        val path = pathAndQuery.substringBefore('?').substringBefore('#').trimEnd('/')
+        val query = pathAndQuery.substringAfter('?', missingDelimiterValue = "").substringBefore('#')
+        val kept = query.split('&')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !isTrackingParam(it.substringBefore('=')) }
+        return buildString {
+            append("https://").append(host)
+            if (path.isNotEmpty()) append('/').append(path)
+            if (kept.isNotEmpty()) append('?').append(kept.joinToString("&"))
+        }
+    }
+
+    fun isTrackingParam(name: String): Boolean {
+        val key = name.trim().lowercase()
+        if (key.startsWith("utm_")) return true
+        return key in TRACKING_PARAMS
+    }
+
+    private val TRACKING_PARAMS = setOf(
+        "fbclid", "gclid", "gclsrc", "dclid", "si", "mc_cid", "mc_eid",
+        "igshid", "igsh", "ref", "ref_src", "ref_url", "yclid", "msclkid",
+        "_ga", "spm", "vero_id", "wickedid",
+    )
 
     fun insideEmail(text: String, start: Int, end: Int): Boolean {
         if (start > 0 && (text[start - 1] == '@' || text[start - 1].isLetterOrDigit() || text[start - 1] == '.' || text[start - 1] == '_' || text[start - 1] == '%' || text[start - 1] == '+' || text[start - 1] == '-')) {

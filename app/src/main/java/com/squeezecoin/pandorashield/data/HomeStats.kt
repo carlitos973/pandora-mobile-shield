@@ -79,6 +79,7 @@ object HomeStats {
         val call = row.kind == "CALL" || row.sourceKind == "PSTN_CALL" || row.sourceKind == "VOIP_CALL"
         if (!call) return false
         if (com.squeezecoin.pandorashield.call.CallHistoryRepair.isDialerVoipRow(row)) return false
+        if (com.squeezecoin.pandorashield.call.CallJunkFilter.isJunkCallRow(row)) return false
         return !com.squeezecoin.pandorashield.call.CallStatusFilter.isStatusCallRow(row.subject, row.reason, row.headline)
     }
 
@@ -100,6 +101,7 @@ object HomeStats {
     }
 
     fun callLabel(row: ReceiptEntity): String {
+        if (isOldBuildRow(row)) return "Old build row"
         if (row.sourceKind == "VOIP_CALL") {
             val matched = row.gate == "PASS" ||
                 row.reason.contains("Matched by number") ||
@@ -113,22 +115,62 @@ object HomeStats {
         return if (row.gate == "PASS") "Trusted" else "Not trusted"
     }
 
+    fun isOldBuildRow(row: ReceiptEntity): Boolean =
+        row.headline.startsWith("Old build row") || row.headline.startsWith("Earlier build")
+
     fun callWho(row: ReceiptEntity): String {
         if (row.headline.startsWith("Trusted · Discord friend")) return row.headline
         if (row.headline.contains("missed call", ignoreCase = true)) return row.headline
         return row.subject.ifBlank { "Unknown" }
     }
 
-    fun linkVerdict(row: ReceiptEntity): String = when (row.gate) {
-        "BLOCK" -> "Block"
-        "HOLD", "INCOMPLETE" -> "Warn"
-        else -> "Safe"
+    fun linkVerdict(row: ReceiptEntity): String = when (row.headline) {
+        "Legit", "Suspicious", "Scam-Blocked", "Not verified yet" -> row.headline
+        else -> when (row.gate) {
+            "BLOCK" -> "Scam-Blocked"
+            "HOLD" -> "Suspicious"
+            "INCOMPLETE" -> "Not verified yet"
+            else -> "Legit"
+        }
+    }
+
+    fun linkWhy(row: ReceiptEntity): String {
+        val why = row.reason.substringAfter("WHY: ", missingDelimiterValue = "")
+        val line = if (why.isNotBlank()) {
+            why.substringBefore(" · Sender:").substringBefore(". Legit").substringBefore(". Suspicious")
+                .substringBefore(". Scam-Blocked").ifBlank { row.reason }
+        } else {
+            row.reason
+        }
+        return if (linkVerdict(row) == "Not verified yet" && !line.contains("retry queued")) {
+            "$line · Not verified yet · retry queued"
+        } else {
+            line
+        }
+    }
+
+    fun notificationLinksFound(row: ReceiptEntity): String {
+        val marker = "links "
+        val at = row.reason.indexOf(marker)
+        if (at < 0) return "none"
+        return row.reason.substring(at + marker.length).substringBefore(" · ").ifBlank { "none" }
+    }
+
+    fun notificationResult(row: ReceiptEntity): String {
+        val parts = row.reason.split(" · ")
+        return parts.lastOrNull()?.ifBlank { row.headline } ?: row.headline
+    }
+
+    fun notificationWhy(row: ReceiptEntity): String {
+        val retry = if (notificationResult(row).contains("Not verified")) " · Not verified yet · retry queued" else ""
+        return "links ${notificationLinksFound(row)} · ${notificationResult(row)}$retry"
     }
 
     fun linkSender(row: ReceiptEntity): String {
         val reason = row.reason
-        if (!reason.startsWith("Sender: ")) return "Unknown sender"
-        return reason.removePrefix("Sender: ").substringBefore('.').ifBlank { "Unknown sender" }
+        val at = reason.indexOf("Sender: ")
+        if (at < 0) return "Unknown sender"
+        return reason.substring(at + "Sender: ".length).substringBefore('.').ifBlank { "Unknown sender" }
     }
 
     fun callBadge(row: ReceiptEntity): String =

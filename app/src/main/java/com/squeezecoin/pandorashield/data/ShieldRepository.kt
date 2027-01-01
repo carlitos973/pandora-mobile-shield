@@ -127,35 +127,82 @@ class ShieldRepository(private val context: Context) {
         stored
     }
 
+    private val liveLookup = com.squeezecoin.pandorashield.engine.LiveSiteLookup(context.filesDir)
+
     private val siteEngine = com.squeezecoin.pandorashield.engine.SiteVerdictEngine(
-        lookup = com.squeezecoin.pandorashield.engine.LiveSiteLookup(context.filesDir),
+        lookup = liveLookup,
         safeBrowsingKey = { kotlinx.coroutines.runBlocking { settings.current().safeBrowsingKey } },
     )
 
     suspend fun verifySite(url: String): com.squeezecoin.pandorashield.engine.SiteReport = siteEngine.verify(url)
 
+    suspend fun refreshScamFeeds() {
+        (siteEngineLookup()).refreshFeeds()
+    }
+
+    private fun siteEngineLookup() = liveLookup
+
     fun cachedSite(host: String): com.squeezecoin.pandorashield.engine.SiteReport? = siteEngine.cached(host)
 
+    private val lookupBacklog = java.util.concurrent.atomic.AtomicInteger(0)
+    private val lookupScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO,
+    )
+
     fun verifySiteLater(url: String, onDone: suspend (com.squeezecoin.pandorashield.engine.SiteReport) -> Unit) {
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-            val report = try {
-                verifySite(url)
-            } catch (error: Exception) {
-                android.util.Log.i("PandoraLink", "verify failed url=$url ${error.message}")
-                com.squeezecoin.pandorashield.engine.SiteReport(
-                    url, url, url, com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED,
-                    listOf(com.squeezecoin.pandorashield.engine.SiteCheck("lookup", false, "Not verified yet")),
-                    listOf(url),
-                )
+        if (lookupBacklog.get() >= BACKLOG_CAP) {
+            android.util.Log.i("PandoraLink", "backlog full url=$url")
+            lookupScope.launch {
+                onDone(unverifiedReport(url))
+                retryUnverified(url, onDone)
             }
-            onDone(report)
-            if (report.label == com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED) {
-                kotlinx.coroutines.delay(30_000)
-                val retry = runCatching { verifySite(url) }.getOrNull() ?: return@launch
-                onDone(retry)
+            return
+        }
+        lookupBacklog.incrementAndGet()
+        lookupScope.launch {
+            try {
+                val report = try {
+                    verifySite(url)
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    android.util.Log.i("PandoraLink", "verify failed url=$url ${error.message}")
+                    unverifiedReport(url)
+                }
+                onDone(report)
+                if (report.label == com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED) {
+                    retryUnverified(url, onDone)
+                }
+            } finally {
+                lookupBacklog.decrementAndGet()
             }
         }
     }
+
+    private suspend fun retryUnverified(
+        url: String,
+        onDone: suspend (com.squeezecoin.pandorashield.engine.SiteReport) -> Unit,
+    ) {
+        for (wait in listOf(30_000L, 120_000L, 600_000L)) {
+            kotlinx.coroutines.delay(wait + (0..1500).random())
+            val retry = try {
+                verifySite(url)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            onDone(retry)
+            if (retry.label != com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED) break
+        }
+    }
+
+    private fun unverifiedReport(url: String) = com.squeezecoin.pandorashield.engine.SiteReport(
+        url, url, url, com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED,
+        listOf(com.squeezecoin.pandorashield.engine.SiteCheck("lookup", false, "Not verified yet · retry queued")),
+        listOf(url),
+        why = "Not verified yet · retry queued",
+    )
 
     suspend fun replaceLinkScan(receiptId: String, result: ScanResult, packageName: String) = withContext(Dispatchers.IO) {
         val existing = db.receipts().byId(receiptId) ?: return@withContext
@@ -200,22 +247,32 @@ class ShieldRepository(private val context: Context) {
             gate = report.gate(),
             headline = report.headline(),
             pandoraVerdict = com.squeezecoin.pandorashield.engine.VerdictMapper.pandoraFromGate(report.gate()),
-            reason = report.receiptText(),
+            reason = "WHY: ${report.why.ifBlank { report.receiptText() }}",
             nextStep = if (report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT) "No action." else "Do not open this link until you trust the site.",
             flags = emptyList(),
         )
         val applied = com.squeezecoin.pandorashield.engine.LinkRisk.apply(base, link, sender)
+        val telegramLogin = report.why.contains("Official Telegram login URL")
         val gate = when {
             report.label == com.squeezecoin.pandorashield.engine.SiteLabel.SCAM_BLOCKED -> report.gate()
+            telegramLogin && report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT ->
+                com.squeezecoin.pandorashield.engine.GateVerdict.PASS
             report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT &&
                 applied.gate != com.squeezecoin.pandorashield.engine.GateVerdict.PASS ->
                 com.squeezecoin.pandorashield.engine.GateVerdict.HOLD
             else -> report.gate()
         }
+        val headline = when {
+            telegramLogin && report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT -> "Legit"
+            gate == com.squeezecoin.pandorashield.engine.GateVerdict.HOLD &&
+                report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT -> "Suspicious"
+            else -> report.headline()
+        }
         return applied.copy(
             gate = gate,
-            headline = if (gate == com.squeezecoin.pandorashield.engine.GateVerdict.HOLD && report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT) "Suspicious" else report.headline(),
+            headline = headline,
             subject = link.url,
+            reason = "WHY: ${report.why.ifBlank { report.receiptText() }} · " + applied.reason + " · " + report.receiptText(),
         )
     }
 
@@ -297,6 +354,14 @@ class ShieldRepository(private val context: Context) {
         packageName: String? = null,
     ): ReceiptEntity? {
         if (com.squeezecoin.pandorashield.call.CallStatusFilter.isStatusCallRow(result.subject, result.reason, result.headline)) {
+            return null
+        }
+        if (com.squeezecoin.pandorashield.call.CallJunkFilter.isDiscordChannelMessage(result.subject) ||
+            com.squeezecoin.pandorashield.call.CallJunkFilter.isDiscordChannelMessage(result.reason) ||
+            com.squeezecoin.pandorashield.call.VoipCallParser.isChatSummaryText(result.subject) ||
+            result.subject.equals(com.squeezecoin.pandorashield.call.VoipCallParser.UNKNOWN_CALLER, ignoreCase = true) &&
+            (result.reason.contains("summary", ignoreCase = true) || result.headline.contains("missed", ignoreCase = true))
+        ) {
             return null
         }
         if (!dedupeKey.isNullOrBlank()) {
@@ -456,4 +521,8 @@ class ShieldRepository(private val context: Context) {
         } else {
             NullEngineClient()
         }
+
+    companion object {
+        const val BACKLOG_CAP = 48
+    }
 }

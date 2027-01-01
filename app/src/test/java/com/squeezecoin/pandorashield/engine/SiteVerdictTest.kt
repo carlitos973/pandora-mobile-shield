@@ -51,11 +51,18 @@ class SiteVerdictTest {
         val report = engine(FakeLookup(ageDays = 400)).verify("https://squeezecoinhq.com")
         assertThat(report.label).isEqualTo(SiteLabel.LEGIT)
         assertThat(report.headline()).isEqualTo("Legit")
+        assertThat(report.why).contains("Allowlisted (Pandora safe list)")
     }
 
     @Test
     fun timeoutIsNotVerified() = runBlocking {
-        val report = SiteVerdictEngine(SlowLookup(), verdictTimeoutMs = 80, dnsTimeoutMs = 40).verify("https://slow.example")
+        val report = SiteVerdictEngine(
+            SlowLookup(),
+            dnsTimeoutMs = 40,
+            redirectTimeoutMs = 40,
+            rdapTimeoutMs = 40,
+            tlsTimeoutMs = 40,
+        ).verify("https://slow.example")
         assertThat(report.label).isEqualTo(SiteLabel.NOT_VERIFIED)
         assertThat(report.headline()).isEqualTo("Not verified yet")
     }
@@ -81,9 +88,18 @@ private class SlowLookup : SiteLookup {
         kotlinx.coroutines.delay(500)
         return DnsAnswer(true, false, "late")
     }
-    override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
-    override suspend fun rdap(host: String) = RdapAnswer(400, "Test", false, "old")
-    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert")
+    override suspend fun redirects(url: String): RedirectAnswer {
+        kotlinx.coroutines.delay(500)
+        return RedirectAnswer(listOf(url), url, false, url)
+    }
+    override suspend fun rdap(host: String): RdapAnswer {
+        kotlinx.coroutines.delay(500)
+        return RdapAnswer(400, "Test", false, "old")
+    }
+    override suspend fun tls(host: String): TlsAnswer {
+        kotlinx.coroutines.delay(500)
+        return TlsAnswer("CA", "2020", false, "cert")
+    }
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) = SafeBrowsingAnswer(false, "Safe Browsing not configured", true)
 }

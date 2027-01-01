@@ -137,6 +137,16 @@ fun PandoraRoot(
             val opened = receiptRows.firstOrNull { it.receiptId == openReceiptId }
             when {
                 opened != null -> ReceiptDetailScreen(opened, onBack = { openReceiptId = null })
+                tab == 0 && homeList == HomeStatKind.LINKS -> LinksScannedScreen(
+                    rows = LinksScannedViewModel.rows(receiptRows),
+                    onBack = { homeList = null },
+                    onOpen = { openReceiptId = it },
+                )
+                tab == 0 && homeList == HomeStatKind.NOTIFICATIONS -> NotificationsScannedScreen(
+                    rows = NotificationsScannedViewModel.rows(receiptRows),
+                    onBack = { homeList = null },
+                    onOpen = { openReceiptId = it },
+                )
                 tab == 0 && homeList != null -> HomeStatListScreen(
                     kind = homeList!!,
                     rows = HomeStats.rows(homeList!!, receiptRows),
@@ -852,7 +862,7 @@ private fun SettingsScreen(
     }
 }
 
-private fun screenScrollPadding() = PaddingValues(
+internal fun screenScrollPadding() = PaddingValues(
     start = 16.dp,
     top = 16.dp,
     end = 16.dp,
@@ -976,13 +986,20 @@ private fun HomeStatRow(
                 HomeStatKind.LINKS -> {
                     Text(row.subject, color = Cream, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                     Text("${HomeStats.sourceApp(row)} · ${HomeStats.linkSender(row)} · $time", color = Mute, fontSize = 12.sp)
-                    Text("${HomeStats.linkVerdict(row)} · ${row.reason}", color = verdictColor, fontWeight = FontWeight.Bold)
+                    val linkColor = when (HomeStats.linkVerdict(row)) {
+                        "Scam-Blocked" -> BlockRed
+                        "Suspicious" -> HoldAmber
+                        "Not verified yet" -> Mute
+                        else -> PassGreen
+                    }
+                    Text(HomeStats.linkVerdict(row), color = linkColor, fontWeight = FontWeight.Bold)
+                    Text(HomeStats.linkWhy(row), color = Mute, fontSize = 12.sp)
                 }
                 HomeStatKind.NOTIFICATIONS -> {
                     Text(HomeStats.sourceApp(row), color = Cream, fontWeight = FontWeight.SemiBold)
                     Text(row.subject, color = Mute, fontSize = 12.sp)
                     Text(row.reason, color = Mute, fontSize = 12.sp)
-                    Text("$time · ${row.headline}", color = verdictColor, fontSize = 12.sp)
+                    Text("$time · ${row.reason}", color = verdictColor, fontSize = 12.sp)
                 }
                 HomeStatKind.CALLS -> {
                     Text(HomeStats.callBadge(row), color = Lemon, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -994,7 +1011,15 @@ private fun HomeStatRow(
                     }
                     Text(HomeStats.callWho(row), color = Cream, fontWeight = FontWeight.SemiBold)
                     val label = HomeStats.callLabel(row)
-                    Text(label, color = if (label == "Not trusted") BlockRed else PassGreen, fontWeight = FontWeight.Bold)
+                    Text(
+                        label,
+                        color = when (label) {
+                            "Not trusted" -> BlockRed
+                            "Old build row" -> Mute
+                            else -> PassGreen
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
                     Text(HomeStats.callMatchReason(row), color = Mute, fontSize = 12.sp)
                     Text(time, color = Mute, fontSize = 12.sp)
                     if (row.sourceKind == "VOIP_CALL" && !row.packageName.isNullOrBlank()) {

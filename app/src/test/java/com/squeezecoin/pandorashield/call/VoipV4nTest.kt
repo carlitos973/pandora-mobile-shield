@@ -84,7 +84,8 @@ class VoipV4nTest {
         val plan = CallHistoryRepair.plan(listOf(legacy), emptyList())
         assertThat(plan.deleteIds).isEmpty()
         val marked = plan.updates.single { it.receiptId == "legacy-1231" }
-        assertThat(marked.headline).startsWith("Earlier build")
+        assertThat(marked.headline).isEqualTo("Old build row")
+        assertThat(HomeStats.callLabel(marked)).isEqualTo("Old build row")
         assertThat(HomeStats.sourceApp(marked)).isEqualTo("Unknown app")
         assertThat(HomeStats.callBadge(marked)).isEqualTo("VOIP-NOTIFY · WARN ONLY")
     }
