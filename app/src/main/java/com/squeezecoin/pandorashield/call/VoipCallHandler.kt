@@ -15,8 +15,10 @@ object VoipCallHandler {
     private val seen = ConcurrentHashMap.newKeySet<String>()
 
     suspend fun handle(context: Context, key: String, notice: VoipCallNotice) {
+        if (VoipCallParser.isSystemDialer(notice.packageName)) return
         if (CallStatusFilter.isStatusCallRow(notice.caller) || CallStatusFilter.isStatusText(notice.caller)) return
         if (!seen.add(key)) return
+        VoipRingMonitor.noteParsedCall()
         try {
             decideAndAlert(context, key, notice)
         } catch (error: Exception) {
@@ -31,7 +33,7 @@ object VoipCallHandler {
     }
 
     private suspend fun decideAndAlert(context: Context, key: String, raw: VoipCallNotice) {
-        val notice = raw.copy(caller = VoipCallParser.usableCaller(raw.caller) ?: raw.caller.ifBlank { "unknown" })
+        val notice = raw.copy(caller = VoipCallParser.usableCaller(raw.caller) ?: raw.caller.ifBlank { VoipCallParser.UNKNOWN_CALLER })
         if (CallStatusFilter.isStatusCallRow(notice.caller)) return
         val app = PandoraApp.instance
         val settings = app.repo.settings.current()
@@ -65,7 +67,7 @@ object VoipCallHandler {
         val contactNumbers = contacts.flatMap { it.numbers }
         val subject = notice.number ?: notice.caller
         val decision = CallRules.decide(
-            number = notice.number ?: if (notice.caller.equals("unknown", true)) "unknown" else notice.caller,
+            number = notice.number ?: if (notice.caller.equals("unknown", true) || notice.caller.equals(VoipCallParser.UNKNOWN_CALLER, true)) "unknown" else notice.caller,
             verificationStatus = null,
             sdkInt = Build.VERSION.SDK_INT,
             userBlocklist = app.repo.blockNumbers(),
@@ -124,6 +126,8 @@ object VoipCallHandler {
         )
         if (match.matched && gate.name != "BLOCK") {
             AlertPoster.postVoipInContacts(context, notice.app, alertName, receipt?.receiptId)
+        } else if (notice.missed) {
+            AlertPoster.postVoipMissed(context, notice.app, alertName, receipt?.receiptId)
         } else {
             VoipWarningOverlay.showOrNotify(context, notice.copy(caller = alertName), receipt?.receiptId)
         }

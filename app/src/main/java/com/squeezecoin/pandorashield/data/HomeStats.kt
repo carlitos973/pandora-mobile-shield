@@ -75,6 +75,7 @@ object HomeStats {
     fun isCall(row: ReceiptEntity): Boolean {
         val call = row.kind == "CALL" || row.sourceKind == "PSTN_CALL" || row.sourceKind == "VOIP_CALL"
         if (!call) return false
+        if (com.squeezecoin.pandorashield.call.CallHistoryRepair.isDialerVoipRow(row)) return false
         return !com.squeezecoin.pandorashield.call.CallStatusFilter.isStatusCallRow(row.subject, row.reason, row.headline)
     }
 
@@ -126,7 +127,7 @@ object HomeStats {
         return when {
             pkg.isBlank() -> "Unknown app"
             pkg == "com.google.android.apps.messaging" || pkg.contains("mms") || pkg.contains(".messaging") -> "Messages"
-            pkg.startsWith("org.telegram.messenger") || pkg == "org.thunderdog.challegram" -> "Telegram"
+            pkg.startsWith("org.telegram.messenger") || pkg == "org.thunderdog.challegram" || pkg == "tw.nekomimi.nekogram" -> "Telegram"
             pkg == "com.twitter.android" || pkg == "com.x.android" -> "X"
             pkg.startsWith("chat.simplex") -> "SimpleX"
             pkg.startsWith("com.whatsapp") -> "WhatsApp"

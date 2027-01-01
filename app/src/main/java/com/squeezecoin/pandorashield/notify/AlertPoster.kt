@@ -34,6 +34,18 @@ object AlertPoster {
         )
     }
 
+    fun postVoipMissed(context: Context, app: String, caller: String, receiptId: String?) {
+        post(
+            context,
+            "$app missed call",
+            CallAlert.voipBody(app, caller),
+            GateVerdict.BLOCK,
+            receiptId,
+            headsUp = true,
+            bigText = false,
+        )
+    }
+
     fun postVoipInContacts(context: Context, app: String, caller: String, receiptId: String?) {
         post(
             context,

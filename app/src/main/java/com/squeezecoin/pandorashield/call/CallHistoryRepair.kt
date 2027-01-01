@@ -19,7 +19,7 @@ object CallHistoryRepair {
         val kept = mutableListOf<ReceiptEntity>()
         rows.filter { it.kind == "CALL" || it.sourceKind == "PSTN_CALL" || it.sourceKind == "VOIP_CALL" }
             .forEach { row ->
-                if (CallStatusFilter.isStatusCallRow(row.subject, row.reason, row.headline)) {
+                if (CallStatusFilter.isStatusCallRow(row.subject, row.reason, row.headline) || isDialerVoipRow(row)) {
                     delete += row.receiptId
                 } else {
                     kept += reevaluate(row, contacts)
@@ -35,6 +35,17 @@ object CallHistoryRepair {
                 prev.subject != next.subject || prev.flagged != next.flagged
         }
         return CallRepairPlan(delete.distinct(), updates)
+    }
+
+    fun isDialerVoipRow(row: ReceiptEntity): Boolean {
+        if (row.sourceKind != "VOIP_CALL") return false
+        val pkg = row.packageName.orEmpty()
+        if (pkg.isNotBlank() && VoipCallParser.isSystemDialer(pkg)) return true
+        val blob = "${row.reason} ${row.subject} ${row.json}"
+        return blob.contains("com.android.dialer") ||
+            blob.contains("com.google.android.dialer") ||
+            blob.contains("com.android.server.telecom") ||
+            blob.contains("com.samsung.android.incallui")
     }
 
     fun reevaluate(row: ReceiptEntity, contacts: List<ContactNameRecord>): ReceiptEntity {

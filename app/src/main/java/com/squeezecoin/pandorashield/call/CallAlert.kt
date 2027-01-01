@@ -16,7 +16,8 @@ object CallAlert {
     }
 
     fun voipBody(app: String, caller: String): String {
-        val who = caller.trim().ifEmpty { "Unknown" }
+        val trimmed = caller.trim()
+        val who = if (trimmed.isEmpty() || trimmed.equals("unknown", true)) "Unknown caller" else trimmed
         val source = app.trim().ifEmpty { "App" }
         return "$source · $who"
     }

@@ -17,6 +17,7 @@ data class VoipNameDecision(
 object VoipNameMatch {
     private val GENERIC = setOf(
         "unknown",
+        "unknown caller",
         "incoming call",
         "incoming voice call",
         "incoming video call",

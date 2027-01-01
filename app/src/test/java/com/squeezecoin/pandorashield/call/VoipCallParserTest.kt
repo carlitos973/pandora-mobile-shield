@@ -63,11 +63,11 @@ class VoipCallParserTest {
     fun unmatchedTelegramCallerStaysNotTrusted() {
         val notice = VoipCallParser.parse("org.telegram.messenger", "call", "Unknown", "Incoming call", callStyle = true)
         assertThat(notice).isNotNull()
-        assertThat(notice!!.caller).isEqualTo("unknown")
+        assertThat(notice!!.caller).isEqualTo("Unknown caller")
         val decision = VoipNameMatch.decide(notice.caller, "Incoming call", emptyList())
         assertThat(decision.inContacts).isFalse()
         assertThat(CallAlert.NOT_TRUSTED).isEqualTo("Not trusted")
-        assertThat(CallAlert.voipBody("Telegram", notice.caller)).isEqualTo("Telegram · unknown")
+        assertThat(CallAlert.voipBody("Telegram", notice.caller)).isEqualTo("Telegram · Unknown caller")
     }
 
     @Test
@@ -122,9 +122,9 @@ class VoipCallParserTest {
     fun unmatchedDiscordCallIsStillANotice() {
         val notice = VoipCallParser.parse("com.discord", "call", "Incoming call", "Incoming call")
         assertThat(notice).isNotNull()
-        assertThat(notice!!.caller).isEqualTo("unknown")
+        assertThat(notice!!.caller).isEqualTo("Unknown caller")
         assertThat(VoipNameMatch.decide(notice.caller, null, emptyList()).inContacts).isFalse()
-        assertThat(CallAlert.voipBody("Discord", "Unknown")).isEqualTo("Discord · Unknown")
+        assertThat(CallAlert.voipBody("Discord", "Unknown caller")).isEqualTo("Discord · Unknown caller")
     }
 
     @Test
@@ -141,14 +141,16 @@ class VoipCallParserTest {
     }
 
     @Test
-    fun missedCallNoticeIsNotTreatedAsIncoming() {
+    fun missedCallNoticeIsAMissedCallFallback() {
         val notice = VoipCallParser.parse(
             "com.whatsapp",
             "msg",
             "+1 (754) 236-9166",
             "2 missed voice calls",
         )
-        assertThat(notice).isNull()
+        assertThat(notice).isNotNull()
+        assertThat(notice!!.missed).isTrue()
+        assertThat(notice.caller).isEqualTo("+1 (754) 236-9166")
     }
 
     @Test
@@ -188,7 +190,8 @@ class VoipCallParserTest {
     fun knownCallNotificationFallbackNeverDropsTheAlert() {
         val notice = VoipCallParser.fallback("com.discord", "Incoming call", null)
         assertThat(notice.incoming).isTrue()
-        assertThat(notice.caller).isEqualTo("unknown")
+        assertThat(notice.caller).isEqualTo("Unknown caller")
         assertThat(CallAlert.NOT_TRUSTED).isEqualTo("Not trusted")
+        assertThat(CallAlert.voipBody("Telegram", "Unknown caller")).isEqualTo("Telegram · Unknown caller")
     }
 }

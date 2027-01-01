@@ -15,6 +15,7 @@
         <package android:name="org.telegram.messenger" />
         <package android:name="org.telegram.messenger.web" />
         <package android:name="org.thunderdog.challegram" />
+        <package android:name="tw.nekomimi.nekogram" />
         <package android:name="com.discord" />
         <package android:name="com.facebook.orca" />
         <package android:name="com.google.android.apps.googlevoice" />
