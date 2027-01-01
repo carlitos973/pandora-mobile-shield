@@ -65,6 +65,12 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
     fun setPaidMcp(on: Boolean) = viewModelScope.launch { repo.settings.setPaidMcp(on) }
     fun setSafeBrowsingKey(value: String) = viewModelScope.launch { repo.settings.setSafeBrowsingKey(value) }
 
+    fun clearLastScan() {
+        lastScan.value = null
+        lastReceiptId.value = null
+        lastError.value = null
+    }
+
     fun scan(text: String, kind: ScanKind = ScanKind.MANUAL, inputSource: String = "paste") = viewModelScope.launch {
         if (text.isBlank()) return@launch
         busy.value = true

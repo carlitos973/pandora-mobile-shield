@@ -271,13 +271,15 @@ private fun LayerRow(title: String, on: Boolean, detail: String) {
 
 @Composable
 private fun ScanScreen(vm: ShieldViewModel, initial: String?) {
-    var text by remember { mutableStateOf(initial.orEmpty()) }
-    var hit by remember { mutableStateOf<ScanHit?>(null) }
-    var inputSource by remember { mutableStateOf("paste") }
+    var pane by remember { mutableStateOf(ScanPaneState(text = initial.orEmpty())) }
     val result by vm.lastScan.collectAsState()
     val busy by vm.busy.collectAsState()
     val err by vm.lastError.collectAsState()
     val counts by vm.counts.collectAsState()
+    fun beginNewScan() {
+        pane = pane.beginNewScan()
+        vm.clearLastScan()
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding())) {
         Text("Paste a link, CA, transaction, or wallet address", color = Lemon, fontWeight = FontWeight.Bold)
         Text(
@@ -287,11 +289,8 @@ private fun ScanScreen(vm: ShieldViewModel, initial: String?) {
         )
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
-            value = text,
-            onValueChange = {
-                text = it
-                inputSource = "paste"
-            },
+            value = pane.text,
+            onValueChange = { pane = pane.editPaste(it) },
             modifier = Modifier.fillMaxWidth().height(140.dp),
             placeholder = { Text("Mint, URL, or base64/base58 transaction") },
         )
@@ -299,29 +298,27 @@ private fun ScanScreen(vm: ShieldViewModel, initial: String?) {
         Spacer(Modifier.height(8.dp))
         ScanCaptureControls(
             busy = busy,
-            onHit = { found ->
-                hit = found
-                text = found.selected
-                inputSource = found.source
+            onScanStart = { beginNewScan() },
+            onHit = { found -> pane = pane.applyHit(found) },
+            onRun = {
+                val current = pane
+                pane = current.markChecked()
+                vm.scan(current.text, ScanKind.MANUAL, current.inputSource)
             },
-            onRun = { vm.scan(text, ScanKind.MANUAL, inputSource) },
         )
-        hit?.let { current ->
+        pane.hit?.let { current ->
             ScanCandidateBar(
                 hit = current,
-                onPick = { value ->
-                    hit = current.copy(selected = value)
-                    text = value
+                onPick = { value -> pane = pane.pickCandidate(value) },
+                onCheck = {
+                    pane = pane.markChecked()
+                    vm.scan(current.selected, ScanKind.MANUAL, current.source)
                 },
-                onCheck = { vm.scan(current.selected, ScanKind.MANUAL, current.source) },
-                onEdit = {
-                    text = current.selected
-                    inputSource = current.source
-                },
+                onEdit = { pane = pane.copy(text = current.selected, inputSource = current.source) },
             )
         }
         Spacer(Modifier.height(16.dp))
-        result?.let { VerdictCard(it) }
+        if (pane.showResult) result?.let { VerdictCard(it) }
     }
 }
 

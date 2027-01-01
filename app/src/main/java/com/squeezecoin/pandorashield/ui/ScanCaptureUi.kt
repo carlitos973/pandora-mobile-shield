@@ -74,23 +74,32 @@ fun ScanCaptureControls(
     busy: Boolean,
     onHit: (ScanHit) -> Unit,
     onRun: () -> Unit,
+    onScanStart: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var showQr by remember { mutableStateOf(false) }
     var captureMessage by remember { mutableStateOf<String?>(null) }
     var captureUri by remember { mutableStateOf<Uri?>(null) }
+    fun beginCapture() {
+        captureMessage = null
+        onScanStart()
+    }
+    fun onCaptureMessage(message: String) {
+        onScanStart()
+        captureMessage = message
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) ocrUri(context, uri, onHit) { captureMessage = it }
+        if (uri != null) ocrUri(context, uri, onHit, ::onCaptureMessage)
     }
     val fallbackPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) ocrUri(context, uri, onHit) { captureMessage = it }
+        if (uri != null) ocrUri(context, uri, onHit, ::onCaptureMessage)
     }
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val uri = captureUri
         if (ScanCapture.acceptFullResCapture(saved, uri?.toString()) && uri != null) {
-            ocrUri(context, uri, onHit) { captureMessage = it }
+            ocrUri(context, uri, onHit, ::onCaptureMessage)
         } else if (!saved) {
-            captureMessage = ScanCapture.OCR_FAILED
+            onCaptureMessage(ScanCapture.OCR_FAILED)
         }
     }
     fun launchFullPhoto() {
@@ -120,6 +129,7 @@ fun ScanCaptureControls(
             ) { Text(if (busy) "Checking…" else "Run Pandora check") }
             OutlinedButton(
                 onClick = {
+                    beginCapture()
                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                     if (granted) showQr = true else cameraPermission.launch(Manifest.permission.CAMERA)
                 },
@@ -129,6 +139,7 @@ fun ScanCaptureControls(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
                 onClick = {
+                    beginCapture()
                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                     if (granted) launchFullPhoto() else photoPermission.launch(Manifest.permission.CAMERA)
                 },
@@ -136,6 +147,7 @@ fun ScanCaptureControls(
             ) { Text("Photo", color = Lemon) }
             IconButton(
                 onClick = {
+                    beginCapture()
                     openPicker()
                     // GetContent remains available if the photo picker is missing.
                     if (Build.VERSION.SDK_INT < 19) fallbackPicker.launch("image/*")
@@ -149,7 +161,7 @@ fun ScanCaptureControls(
             Text(message, color = Cream, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = {
-                    captureMessage = null
+                    beginCapture()
                     openPicker()
                 }) { Text("Try again", color = Lemon) }
                 TextButton(onClick = { captureMessage = null }) { Text("Paste instead", color = Lemon) }
