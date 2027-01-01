@@ -7,6 +7,8 @@ data class VoipCallNotice(
     val incoming: Boolean,
     val packageName: String = "",
     val missed: Boolean = false,
+    val isDm: Boolean = false,
+    val personUri: String? = null,
 )
 
 data class VoipNotificationFacts(
@@ -29,6 +31,15 @@ data class VoipNotificationFacts(
     val ongoing: Boolean = false,
     val titleBig: String? = null,
     val conversationName: String? = null,
+    val tag: String? = null,
+    val groupKey: String? = null,
+    val hasAnswerIntent: Boolean = false,
+    val hasDeclineIntent: Boolean = false,
+    val callType: String? = null,
+    val isDm: Boolean = false,
+    val personUri: String? = null,
+    val username: String? = null,
+    val jid: String? = null,
 )
 
 data class VoipParseDecision(
@@ -120,7 +131,8 @@ object VoipCallParser {
             return VoipParseDecision(null, "status banner")
         }
         val missedText = looksMissed(blob)
-        val ringing = isRinging(facts, callStyle, ongoing) && !missedText
+        val discordRing = isDiscordRing(facts)
+        val ringing = (isRinging(facts, callStyle, ongoing) || discordRing) && !missedText
         val missed = missedText && !ringing
         val channelCall = facts.channelId.orEmpty().contains("call", ignoreCase = true)
         val signal = facts.category.equals("call", true) ||
@@ -130,7 +142,8 @@ object VoipCallParser {
             (ongoing && callStyle) ||
             looksIncoming(blob) ||
             missed ||
-            ringing
+            ringing ||
+            discordRing
         if (!signal) return VoipParseDecision(null, "not a call notification")
         if (known == null && !facts.category.equals("call", true) && !callStyle && !facts.hasFullScreenIntent) {
             return VoipParseDecision(null, "unknown package")
@@ -204,8 +217,20 @@ object VoipCallParser {
             facts.hasFullScreenIntent ||
             ongoing ||
             callStyle ||
-            facts.channelId.orEmpty().contains("call", ignoreCase = true)
+            facts.channelId.orEmpty().contains("call", ignoreCase = true) ||
+            isDiscordRing(facts)
     }
+
+    fun isDiscordRing(facts: VoipNotificationFacts): Boolean {
+        val tagRing = facts.tag.orEmpty().startsWith("CALL_RING")
+        val groupRing = facts.groupKey.orEmpty().contains("GROUP_CALL_RING")
+        val callExtras = facts.hasAnswerIntent || facts.hasDeclineIntent ||
+            !facts.callType.isNullOrBlank() || !facts.callPerson.isNullOrBlank()
+        return tagRing || groupRing || (facts.category.equals("call", true) && callExtras)
+    }
+
+    fun isCallPosted(category: String?, tag: String?): Boolean =
+        category.equals("call", true) || tag.orEmpty().startsWith("CALL_RING")
 
     fun isAppLabel(raw: String?, app: String? = null): Boolean {
         val value = raw?.trim().orEmpty()
@@ -225,7 +250,7 @@ object VoipCallParser {
     }
 
     fun stripCaller(raw: String?): String {
-        var value = raw?.trim().orEmpty()
+        var value = raw?.trim()?.trimEnd('!', '?', '.', ' ')?.trim().orEmpty()
         if (value.isEmpty()) return ""
         val prefixes = listOf(
             "incoming video call from ",
@@ -282,6 +307,7 @@ object VoipCallParser {
         if (isAppLabel(stripped, app)) return null
         if (com.squeezecoin.pandorashield.engine.CallRules.looksLikePhone(stripped)) return stripped
         if (VoipNameMatch.generic(stripped)) return null
+        if (stripped.contains("is calling you", ignoreCase = true)) return null
         if (looksMissedFallback(stripped) || looksIncoming(stripped) || looksMissed(stripped)) return null
         if (CallStatusFilter.isStatusText(stripped)) return null
         if (stripped.startsWith("ndid_", ignoreCase = true)) return null
@@ -348,6 +374,6 @@ object VoipCallParser {
             ?: facts.title?.takeIf { com.squeezecoin.pandorashield.engine.CallRules.looksLikePhone(it) }
                 ?.let { com.squeezecoin.pandorashield.engine.CallRules.toE164Us(it) ?: it }
         val caller = resolveCaller(facts, app).let { if (it == UNKNOWN_CALLER && number != null) number else it }
-        return VoipCallNotice(app, caller, number, true, facts.packageName, missed)
+        return VoipCallNotice(app, caller, number, true, facts.packageName, missed, facts.isDm, facts.personUri)
     }
 }

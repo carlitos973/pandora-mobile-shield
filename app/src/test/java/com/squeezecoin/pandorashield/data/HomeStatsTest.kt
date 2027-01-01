@@ -46,7 +46,7 @@ class HomeStatsTest {
         assertThat(counts.linksScanned).isEqualTo(1)
         assertThat(HomeStats.callLabel(rows.first { it.receiptId == "c1" })).isEqualTo("Trusted")
         assertThat(HomeStats.callLabel(rows.first { it.receiptId == "c2" })).isEqualTo("Not trusted")
-        assertThat(HomeStats.callLabel(rows.first { it.receiptId == "c3" })).isEqualTo("In contacts")
+        assertThat(HomeStats.callLabel(rows.first { it.receiptId == "c3" })).isEqualTo("Trusted")
         assertThat(HomeStats.rows(HomeStatKind.CALLS, rows).map { it.receiptId }).containsExactly("c3", "c2", "c1").inOrder()
     }
 

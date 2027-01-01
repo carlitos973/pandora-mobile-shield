@@ -142,6 +142,7 @@ fun PandoraRoot(
                     rows = HomeStats.rows(homeList!!, receiptRows),
                     onBack = { homeList = null },
                     onOpen = { openReceiptId = it.receiptId },
+                    onTrust = { pkg, name -> vm.trustCaller(pkg, name) },
                 )
                 tab == 0 -> DashboardScreen(vm, vpnRunning, onToggleVpn, onOpenStat = { homeList = it })
                 tab == 1 -> ScanScreen(vm, initialScan)
@@ -913,6 +914,7 @@ private fun HomeStatListScreen(
     rows: List<ReceiptEntity>,
     onBack: () -> Unit,
     onOpen: (ReceiptEntity) -> Unit,
+    onTrust: (String, String) -> Unit = { _, _ -> },
 ) {
     Column(Modifier.fillMaxSize().padding(screenScrollPadding())) {
         TextButton(onClick = onBack) { Text("Back", color = Lemon) }
@@ -925,14 +927,19 @@ private fun HomeStatListScreen(
         ) {
             if (rows.isEmpty()) Text(HomeStats.emptyState(kind), color = Mute)
             rows.forEach { row ->
-                HomeStatRow(kind, row, onOpen = { onOpen(row) })
+                HomeStatRow(kind, row, onOpen = { onOpen(row) }, onTrust = onTrust)
             }
         }
     }
 }
 
 @Composable
-private fun HomeStatRow(kind: HomeStatKind, row: ReceiptEntity, onOpen: () -> Unit) {
+private fun HomeStatRow(
+    kind: HomeStatKind,
+    row: ReceiptEntity,
+    onOpen: () -> Unit,
+    onTrust: (String, String) -> Unit = { _, _ -> },
+) {
     val time = SimpleDateFormat("MMM d HH:mm", Locale.US).format(Date(row.createdAt))
     val verdictColor = when (row.gate) {
         "BLOCK" -> BlockRed
@@ -966,6 +973,11 @@ private fun HomeStatRow(kind: HomeStatKind, row: ReceiptEntity, onOpen: () -> Un
                     Text(label, color = if (label == "Not trusted") BlockRed else PassGreen, fontWeight = FontWeight.Bold)
                     Text(HomeStats.callMatchReason(row), color = Mute, fontSize = 12.sp)
                     Text(time, color = Mute, fontSize = 12.sp)
+                    if (row.sourceKind == "VOIP_CALL" && !row.packageName.isNullOrBlank()) {
+                        TextButton(onClick = { onTrust(row.packageName!!, row.subject) }) {
+                            Text("Trust this caller", color = Lemon)
+                        }
+                    }
                 }
                 HomeStatKind.DOMAINS -> {
                     Text(row.subject, color = Cream, fontFamily = FontFamily.Monospace, fontSize = 13.sp)

@@ -101,7 +101,11 @@ object HomeStats {
             val matched = row.gate == "PASS" ||
                 row.reason.contains("Matched by number") ||
                 row.reason.contains("Matched by display name")
-            return if (matched) "In contacts" else "Not trusted"
+            val friend = row.reason.contains("Discord friend") ||
+                row.reason.contains("Trusted caller") ||
+                row.reason.contains("Saved WhatsApp contact") ||
+                row.reason.contains("Person URI")
+            return if (matched || friend) "Trusted" else "Not trusted"
         }
         return if (row.gate == "PASS") "Trusted" else "Not trusted"
     }
@@ -118,6 +122,10 @@ object HomeStats {
                 reason.contains("Matched by number") ||
                 reason.contains("Saved contact") -> com.squeezecoin.pandorashield.call.ContactResolver.BY_NUMBER
             reason.contains("Matched by display name") -> com.squeezecoin.pandorashield.call.ContactResolver.BY_NAME
+            reason.contains("Discord friend") -> "Discord friend (DM call rang)"
+            reason.contains("Trusted caller") -> "Trusted caller"
+            reason.contains("Saved WhatsApp contact") -> "Saved WhatsApp contact name"
+            reason.contains("Person URI") -> "Matched contact by Person URI"
             else -> com.squeezecoin.pandorashield.call.ContactResolver.NONE
         }
     }

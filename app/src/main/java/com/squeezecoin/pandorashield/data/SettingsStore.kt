@@ -54,6 +54,7 @@ class SettingsStore(private val context: Context) {
         val cgKey = stringPreferencesKey("cg_key")
         val mcpUrl = stringPreferencesKey("mcp_url")
         val mcpToken = stringPreferencesKey("mcp_token")
+        val trustedCallers = stringPreferencesKey("trusted_callers")
     }
 
     val flow: Flow<ShieldSettings> = context.dataStore.data.map { p ->
@@ -102,6 +103,17 @@ class SettingsStore(private val context: Context) {
     suspend fun setCoinGeckoKey(v: String) {
         context.dataStore.edit { it[K.cgKey] = v }
     }
+
+    suspend fun trustedCallers(): Set<String> =
+        currentTrusted(context.dataStore.data.first()[K.trustedCallers])
+
+    suspend fun trustCaller(packageName: String, name: String) {
+        val next = trustedCallers() + com.squeezecoin.pandorashield.call.VoipFriendTrust.key(packageName, name)
+        context.dataStore.edit { it[K.trustedCallers] = next.joinToString("\n") }
+    }
+
+    private fun currentTrusted(raw: String?): Set<String> =
+        raw.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
     suspend fun setMcp(url: String, token: String) {
         context.dataStore.edit {

@@ -71,7 +71,7 @@ class VoipV4kTest {
         )
         assertThat(missed.notice!!.missed).isTrue()
         assertThat(CallAlert.voipTitle(true, false, "Telegram")).isEqualTo("Telegram missed call")
-        assertThat(CallAlert.voipTitle(false, true, "Telegram")).isEqualTo("In contacts")
+        assertThat(CallAlert.voipTitle(false, true, "Telegram")).isEqualTo("Trusted")
     }
 
     @Test

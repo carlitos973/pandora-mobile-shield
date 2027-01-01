@@ -40,7 +40,7 @@ object VoipRingSession {
         val next = state.copy(
             caller = if (betterName(state.caller, caller, state.packageName)) caller else state.caller,
             receiptId = receiptId ?: state.receiptId,
-            missed = state.missed && missed,
+            missed = missed,
         )
         sessions[state.packageName] = next
         return next

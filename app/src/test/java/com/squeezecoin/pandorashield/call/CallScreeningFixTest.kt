@@ -74,7 +74,7 @@ class CallScreeningFixTest {
         assertThat(keptNumber.subject).isEqualTo("Carlos Rivera")
         assertThat(keptNumber.reason).contains("Matched contact by number")
         assertThat(HomeStats.callLabel(keptNumber)).isEqualTo("Trusted")
-        assertThat(HomeStats.callLabel(name)).isEqualTo("In contacts")
+        assertThat(HomeStats.callLabel(name)).isEqualTo("Trusted")
         assertThat(HomeStats.callBadge(keptNumber)).isEqualTo("TELECOM · CAN BLOCK")
         assertThat(HomeStats.callBadge(name)).isEqualTo("VOIP-NOTIFY · WARN ONLY")
         assertThat(HomeStats.callMatchReason(keptNumber)).isEqualTo("Matched contact by number")

@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
         pendingScan = intent.getStringExtra("scan_text") ?: extractShare(intent)
         openReceipts = intent.getStringExtra("open") == "receipts"
         openReceiptId = intent.getStringExtra("receipt_id")
+        trustFromIntent(intent)
         setContent {
             PandoraTheme {
                 PandoraRoot(
@@ -81,6 +82,13 @@ class MainActivity : ComponentActivity() {
         if (!text.isNullOrBlank()) vm.scan(text, ScanKind.SHARE)
         intent.getStringExtra("receipt_id")?.let { openReceiptId = it }
         if (intent.getStringExtra("open") == "receipts") openReceipts = true
+        trustFromIntent(intent)
+    }
+
+    private fun trustFromIntent(intent: Intent?) {
+        val pkg = intent?.getStringExtra("trust_pkg") ?: return
+        val name = intent.getStringExtra("trust_name") ?: return
+        vm.trustCaller(pkg, name)
     }
 
     private fun maybeClipboardCheck() {

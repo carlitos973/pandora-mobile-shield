@@ -26,11 +26,34 @@ import kotlinx.coroutines.launch
 class LinkScannerService : NotificationListenerService() {
     override fun onListenerConnected() {
         VoipRingMonitor.start(this)
+        android.util.Log.i("PandoraVoip", "listener connected, scanning active notifications")
+        try {
+            activeNotifications?.forEach { onNotificationPosted(it) }
+        } catch (error: Exception) {
+            android.util.Log.i("PandoraVoip", "active notification scan failed ${error.javaClass.simpleName}")
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val pkg = sbn.packageName ?: return
+        val tag = sbn.tag
+        val category = sbn.notification.category
+        if (VoipCallParser.isCallPosted(category, tag)) {
+            android.util.Log.i(
+                "PandoraVoip",
+                "posted pkg=$pkg tag=$tag id=${sbn.id} category=$category group=${sbn.groupKey} key=${sbn.key}",
+            )
+        }
         if (pkg == packageName) return
+        try {
+            handlePosted(sbn)
+        } catch (error: Exception) {
+            android.util.Log.i("PandoraVoip", "posted handler failed pkg=$pkg tag=$tag ${error.javaClass.simpleName}: ${error.message}")
+        }
+    }
+
+    private fun handlePosted(sbn: StatusBarNotification) {
+        val pkg = sbn.packageName ?: return
         val extras = sbn.notification.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
         val titleBig = extras?.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
@@ -75,6 +98,15 @@ class LinkScannerService : NotificationListenerService() {
             ongoing = (sbn.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0,
             titleBig = titleBig,
             conversationName = VoipConversationCache.latest(pkg),
+            tag = sbn.tag,
+            groupKey = sbn.groupKey ?: sbn.notification.group,
+            hasAnswerIntent = extras?.containsKey("android.answerIntent") == true,
+            hasDeclineIntent = extras?.containsKey("android.declineIntent") == true,
+            callType = extras?.get("android.callType")?.toString(),
+            isDm = extras?.getBoolean("isDM") == true || extras?.get("isDM")?.toString().equals("true", true),
+            personUri = personUri(extras),
+            username = extras?.getString("username"),
+            jid = extras?.getString("jid") ?: extras?.getString("caller_jid") ?: extras?.getString("user_id"),
         )
         if (VoipCallParser.isKnownPackage(pkg) && factsCall(facts).not()) {
             val conversation = extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
@@ -181,15 +213,44 @@ class LinkScannerService : NotificationListenerService() {
         return "notification pkg=${facts.packageName} channel=${facts.channelId} category=${facts.category} " +
             "template=${facts.template} flags=${facts.flags} fullScreen=${facts.hasFullScreenIntent} " +
             "contentView=${sbn.notification.contentView != null} remote=${remoteText.take(80)} " +
-            "keys=$keys title=$title text=$text decision=${caller ?: "none"} reason=$reason"
+            "keys=$keys title=$title text=$text isDM=${facts.isDm} username=${facts.username} jid=${facts.jid} " +
+            "personUri=${facts.personUri} decision=${caller ?: "none"} reason=$reason"
+    }
+
+    private fun personUri(extras: android.os.Bundle?): String? {
+        if (extras == null) return null
+        return try {
+            val person = parcelPerson(extras, Notification.EXTRA_CALL_PERSON) ?: parcelPerson(extras, "android.callPerson")
+            person?.uri?.takeIf { it.isNotBlank() }
+                ?: peopleUris(extras).firstOrNull()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun peopleUris(extras: android.os.Bundle): List<String> {
+        if (Build.VERSION.SDK_INT < 28) return emptyList()
+        val list = if (Build.VERSION.SDK_INT >= 33) {
+            extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, Person::class.java)
+        } else {
+            @Suppress("DEPRECATION") extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST)
+        }
+        return list?.mapNotNull { it?.uri?.takeIf { uri -> uri.isNotBlank() } }.orEmpty()
     }
 
     private fun callPersonName(extras: android.os.Bundle?): String? {
         if (extras == null) return null
-        val person = parcelPerson(extras, Notification.EXTRA_CALL_PERSON)
-        person?.name?.toString()?.takeIf { it.isNotBlank() }?.let { return it }
-        person?.uri?.removePrefix("tel:")?.takeIf { it.isNotBlank() }?.let { return it }
-        return extras.getCharSequence("android.callPerson")?.toString()
+        return try {
+            val person = parcelPerson(extras, Notification.EXTRA_CALL_PERSON)
+                ?: parcelPerson(extras, "android.callPerson")
+            person?.name?.toString()?.takeIf { it.isNotBlank() }
+                ?: person?.uri?.removePrefix("tel:")?.takeIf { it.isNotBlank() }
+                ?: extras.getCharSequence("android.callPerson")?.toString()
+                ?: extras.getString("username")
+        } catch (error: Exception) {
+            android.util.Log.i("PandoraVoip", "callPerson read failed ${error.javaClass.simpleName}")
+            extras.getString("username")
+        }
     }
 
     private fun peopleNames(extras: android.os.Bundle?): List<String> {

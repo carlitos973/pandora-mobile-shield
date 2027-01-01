@@ -99,6 +99,10 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
 
     fun export() = viewModelScope.launch { exportJson.value = repo.exportReceiptsJson() }
 
+    fun trustCaller(packageName: String, name: String) = viewModelScope.launch {
+        repo.settings.trustCaller(packageName, name)
+    }
+
     fun repairCalls() = viewModelScope.launch {
         val contacts = com.squeezecoin.pandorashield.call.ContactNameCache.snapshot()
         repo.repairCallHistory(contacts)

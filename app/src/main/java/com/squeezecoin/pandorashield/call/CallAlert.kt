@@ -16,7 +16,7 @@ object CallAlert {
     }
 
     fun voipTitle(missed: Boolean, inContacts: Boolean, app: String): String = when {
-        inContacts -> IN_CONTACTS
+        inContacts -> TRUSTED
         missed -> "$app missed call"
         else -> NOT_TRUSTED
     }
@@ -26,5 +26,10 @@ object CallAlert {
         val who = if (trimmed.isEmpty() || trimmed.equals("unknown", true)) "Unknown caller" else trimmed
         val source = app.trim().ifEmpty { "App" }
         return "$source · $who"
+    }
+
+    fun friendBody(app: String, caller: String, missed: Boolean): String {
+        val name = caller.trim().ifEmpty { "Unknown caller" }
+        return if (missed) VoipFriendTrust.missedFriendBody(app, name) else VoipFriendTrust.friendBody(app, name)
     }
 }

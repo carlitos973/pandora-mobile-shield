@@ -22,7 +22,14 @@ object AlertPoster {
         post(context, title, body, result.gate, receiptId, headsUp = true, bigText = true)
     }
 
-    fun postVoipWarning(context: Context, app: String, caller: String, receiptId: String?, notifyId: Int? = null) {
+    fun postVoipWarning(
+        context: Context,
+        app: String,
+        caller: String,
+        receiptId: String?,
+        notifyId: Int? = null,
+        packageName: String? = null,
+    ) {
         post(
             context,
             CallAlert.NOT_TRUSTED,
@@ -32,10 +39,19 @@ object AlertPoster {
             headsUp = true,
             bigText = false,
             notifyId = notifyId,
+            trustPackage = packageName,
+            trustName = caller,
         )
     }
 
-    fun postVoipMissed(context: Context, app: String, caller: String, receiptId: String?, notifyId: Int? = null) {
+    fun postVoipMissed(
+        context: Context,
+        app: String,
+        caller: String,
+        receiptId: String?,
+        notifyId: Int? = null,
+        packageName: String? = null,
+    ) {
         post(
             context,
             CallAlert.voipTitle(missed = true, inContacts = false, app = app),
@@ -45,20 +61,36 @@ object AlertPoster {
             headsUp = true,
             bigText = false,
             notifyId = notifyId,
+            trustPackage = packageName,
+            trustName = caller,
         )
     }
 
-    fun postVoipInContacts(context: Context, app: String, caller: String, receiptId: String?, notifyId: Int? = null) {
+    fun postVoipTrusted(
+        context: Context,
+        app: String,
+        caller: String,
+        missed: Boolean,
+        receiptId: String?,
+        notifyId: Int? = null,
+        packageName: String? = null,
+    ) {
         post(
             context,
-            CallAlert.IN_CONTACTS,
-            CallAlert.voipBody(app, caller),
+            CallAlert.TRUSTED,
+            CallAlert.friendBody(app, caller, missed),
             GateVerdict.PASS,
             receiptId,
             headsUp = false,
             bigText = false,
             notifyId = notifyId,
+            trustPackage = packageName,
+            trustName = caller,
         )
+    }
+
+    fun postVoipInContacts(context: Context, app: String, caller: String, receiptId: String?, notifyId: Int? = null) {
+        postVoipTrusted(context, app, caller, missed = false, receiptId = receiptId, notifyId = notifyId)
     }
 
     fun postCallAlert(
@@ -89,6 +121,8 @@ object AlertPoster {
         headsUp: Boolean,
         bigText: Boolean,
         notifyId: Int? = null,
+        trustPackage: String? = null,
+        trustName: String? = null,
     ) {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -124,6 +158,20 @@ object AlertPoster {
         if (bigText) builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
         if (headsUp) {
             builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+        }
+        if (!trustPackage.isNullOrBlank() && !trustName.isNullOrBlank()) {
+            val trust = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("trust_pkg", trustPackage)
+                putExtra("trust_name", trustName)
+            }
+            val trustPi = PendingIntent.getActivity(
+                context,
+                ids.incrementAndGet(),
+                trust,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "Trust this caller", trustPi)
         }
         try {
             NotificationManagerCompat.from(context).notify(notifyId ?: ids.incrementAndGet(), builder.build())
