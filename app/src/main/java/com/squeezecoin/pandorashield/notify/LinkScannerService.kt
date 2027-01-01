@@ -18,17 +18,25 @@ import com.squeezecoin.pandorashield.engine.Extractor
 import com.squeezecoin.pandorashield.engine.GateVerdict
 import com.squeezecoin.pandorashield.engine.ScanKind
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Logs every notification and scans links, contract addresses, and VoIP calls.
  * Does not request READ_SMS. VoIP calls are warn-only.
  */
 class LinkScannerService : NotificationListenerService() {
+    private val bindSeen = ConcurrentHashMap<String, Long>()
+
     override fun onListenerConnected() {
         VoipRingMonitor.start(this)
         com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "listener connected, scanning active notifications")
         try {
-            activeNotifications?.forEach { onNotificationPosted(it) }
+            activeNotifications?.forEach { sbn ->
+                if (sbn.packageName == packageName) return@forEach
+                val key = sbn.key ?: "${sbn.packageName}|${sbn.id}"
+                bindSeen[key] = sbn.postTime
+                handlePosted(sbn, silent = true)
+            }
         } catch (error: Exception) {
             com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "active notification scan failed ${error.javaClass.simpleName}")
         }
@@ -46,13 +54,21 @@ class LinkScannerService : NotificationListenerService() {
         }
         if (pkg == packageName) return
         try {
-            handlePosted(sbn)
+            val key = sbn.key ?: "${sbn.packageName}|${sbn.id}"
+            val silent = ListenerBindGate.silent(
+                fromActiveDump = false,
+                seenKey = key.takeIf { bindSeen.containsKey(it) },
+                seenPostTime = bindSeen[key],
+                key = key,
+                postTime = sbn.postTime,
+            )
+            handlePosted(sbn, silent = silent)
         } catch (error: Exception) {
             com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "posted handler failed pkg=$pkg tag=$tag ${error.javaClass.simpleName}: ${error.message}")
         }
     }
 
-    private fun handlePosted(sbn: StatusBarNotification) {
+    private fun handlePosted(sbn: StatusBarNotification, silent: Boolean = false) {
         val pkg = sbn.packageName ?: return
         val extras = sbn.notification.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
@@ -71,6 +87,7 @@ class LinkScannerService : NotificationListenerService() {
         )
         val textHash = NotificationDedupe.textHash(title, text)
         val dedupe = NotificationDedupe.key(pkg, sbn.tag, sbn.id, textHash)
+        val bindDedupe = NotificationDedupe.bindKey(sbn.key ?: "${pkg}|${sbn.id}", sbn.postTime)
         val template = extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
         val callStyle = VoipCallParser.isCallStyleTemplate(template)
         val callPerson = callPersonName(extras)
@@ -133,13 +150,18 @@ class LinkScannerService : NotificationListenerService() {
             if (VoipCallParser.isSystemDialer(pkg) && voip == null) {
                 // Dialer call UI is handled by call screening; still scan its text below.
             }
-            if (voip != null) {
+            if (voip != null && ListenerBindGate.storeCallRow(silent)) {
                 val callKey = sbn.key ?: sbn.id.toString()
                 VoipCallHandler.handle(this@LinkScannerService, callKey, voip)
                 val stillRinging = facts.hasAnswerIntent || facts.hasDeclineIntent
                 if (facts.showChronometer || (facts.hasHangUpIntent && !stillRinging)) {
                     VoipCallHandler.endRing(this@LinkScannerService, pkg, callKey)
                 }
+            } else if (voip != null && silent) {
+                com.squeezecoin.pandorashield.engine.PandoraLog.i(
+                    "PandoraVoip",
+                    "silent bind pkg=$pkg key=${sbn.key} postTime=${sbn.postTime} skip call row and alert",
+                )
             }
             if (!NotificationScanText.shouldScan(pkg, packageName)) return@launch
             val settings = app.repo.settings.current()
@@ -148,7 +170,11 @@ class LinkScannerService : NotificationListenerService() {
             val sender = title?.takeIf { it.isNotBlank() } ?: "Unknown sender"
             val appLabel = com.squeezecoin.pandorashield.data.HomeStats.labelForPackage(pkg)
             var worst = "No link found"
-            if (settings.linkScanner) {
+            val already = ListenerBindGate.alreadyRecorded(
+                seenLive = app.repo.receiptsSeen(dedupe),
+                seenBind = app.repo.receiptsSeen(bindDedupe),
+            )
+            if (settings.linkScanner && !silent) {
                 links.forEach { link ->
                     val linkKey = NotificationDedupe.linkKey(pkg, sbn.tag, sbn.id, link.url)
                     if (app.repo.receiptsSeen(linkKey)) return@forEach
@@ -167,7 +193,8 @@ class LinkScannerService : NotificationListenerService() {
                         val result = app.repo.siteScanResult(report, link, sender)
                         app.repo.replaceLinkScan(receipt.receiptId, result, pkg)
                         com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "scanned app=$appLabel url=${link.url} verdict=${report.headline()}")
-                        if (report.label != com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT &&
+                        if (ListenerBindGate.raiseAlert(silent) &&
+                            report.label != com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT &&
                             report.label != com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED
                         ) {
                             AlertPoster.postLinkAlert(this@LinkScannerService, appLabel, sender, link.url, report.headline(), result.reason, receipt.receiptId)
@@ -175,13 +202,14 @@ class LinkScannerService : NotificationListenerService() {
                     }
                 }
             }
-            if (!app.repo.receiptsSeen(dedupe)) {
-                app.repo.storeNotificationScan(pkg, sbn.postTime, title, text, links.map { it.url }, worst, dedupe)
+            if (!already) {
+                val storeKey = if (silent) bindDedupe else dedupe
+                app.repo.storeNotificationScan(pkg, sbn.postTime, title, text, links.map { it.url }, worst, storeKey)
             }
             if (statusBanner) return@launch
           } catch (error: Exception) {
             com.squeezecoin.pandorashield.engine.ShieldLog.e("Notification scan failed", error)
-            if (voip != null) {
+            if (voip != null && ListenerBindGate.raiseAlert(silent)) {
                 AlertPoster.postVoipWarning(this@LinkScannerService, voip.app, voip.caller.ifBlank { VoipCallParser.UNKNOWN_CALLER }, null)
             }
           }

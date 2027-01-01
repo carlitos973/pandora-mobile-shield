@@ -70,6 +70,7 @@ object VoipCallParser {
         "com.google.android.apps.googlevoice" to "Google Voice",
         "com.facebook.orca" to "Messenger",
         "com.facebook.mlite" to "Messenger Lite",
+        "com.instagram.android" to "Instagram",
         "com.discord" to "Discord",
         "chat.simplex.app" to "SimpleX",
         "com.skype.raider" to "Skype",
@@ -111,21 +112,28 @@ object VoipCallParser {
         subText: String? = null,
         callStyle: Boolean = false,
         callPerson: String? = null,
+        channelId: String? = null,
+        tag: String? = null,
     ): VoipCallNotice? = decide(
         VoipNotificationFacts(
             packageName = packageName,
+            channelId = channelId,
             category = category,
             title = title,
             text = text,
             subText = subText,
             callStyle = callStyle,
             callPerson = callPerson,
+            tag = tag,
         ),
     ).notice
 
     fun decide(facts: VoipNotificationFacts): VoipParseDecision {
         if (isSystemDialer(facts.packageName)) {
             return VoipParseDecision(null, "system dialer excluded")
+        }
+        if (isStrictMessagingApp(facts.packageName) && !isStrictMessagingCall(facts)) {
+            return VoipParseDecision(null, "instagram or messenger dm")
         }
         val known = appName(facts.packageName)
         val callStyle = facts.callStyle || isCallStyleTemplate(facts.template)
@@ -254,7 +262,31 @@ object VoipCallParser {
         if (app != null && value.equals(app, ignoreCase = true)) return true
         return PACKAGES.values.any { value.equals(it, ignoreCase = true) } ||
             value.equals("Telegram", true) ||
-            value.equals("WhatsApp", true)
+            value.equals("WhatsApp", true) ||
+            value.equals("Instagram", true) ||
+            value.equals("Messenger", true)
+    }
+
+    fun isStrictMessagingApp(packageName: String): Boolean {
+        val pkg = packageName.lowercase()
+        return pkg == "com.instagram.android" || pkg.startsWith("com.instagram.android.") ||
+            pkg == "com.facebook.orca" || pkg.startsWith("com.facebook.orca.") ||
+            pkg == "com.facebook.mlite" || pkg.startsWith("com.facebook.mlite.")
+    }
+
+    fun isKnownVoipCallChannel(channelId: String?): Boolean {
+        val channel = channelId.orEmpty().lowercase()
+        if (channel.isBlank()) return false
+        if (channel == "ig_direct") return false
+        return channel.contains("call") || channel.contains("voip") || channel.contains("rtc")
+    }
+
+    fun isStrictMessagingCall(facts: VoipNotificationFacts): Boolean {
+        val tag = facts.tag.orEmpty()
+        val channel = facts.channelId.orEmpty()
+        if (channel.equals("ig_direct", true) || tag.startsWith("direct|")) return false
+        val callStyle = facts.callStyle || isCallStyleTemplate(facts.template)
+        return facts.category.equals("call", true) || callStyle || isKnownVoipCallChannel(facts.channelId)
     }
 
     fun weakCaller(raw: String?, app: String? = null): Boolean {

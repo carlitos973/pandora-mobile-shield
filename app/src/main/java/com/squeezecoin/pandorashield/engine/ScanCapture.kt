@@ -65,17 +65,53 @@ object ScanCapture {
         return mint ?: recipient.takeIf { isMint(it) }
     }
 
-    fun fromOcr(text: String): List<String> {
+    fun fromOcr(text: String): List<String> = fromRecordedOcr(text, text.lines())
+
+    /**
+     * Recorded ML Kit output: full text plus each block/line. A CA split across
+     * lines is recovered by joining lines and stripping whitespace only.
+     * Base58 has no 0/O/I/l, so characters are never substituted.
+     */
+    fun fromRecordedOcr(text: String, lines: List<String>): List<String> {
         val out = linkedSetOf<String>()
+        ocrHaystacks(text, lines).forEach { haystack -> collectOcr(haystack, out) }
+        return out.toList()
+    }
+
+    fun ocrHaystacks(text: String, lines: List<String> = text.lines()): List<String> {
+        val cleanedLines = lines.map { it.trim() }.filter { it.isNotEmpty() }
+        return listOf(
+            text,
+            cleanedLines.joinToString("\n"),
+            cleanedLines.joinToString(""),
+            cleanedLines.joinToString(" "),
+            text.replace(" ", ""),
+            text.replace(WHITESPACE, ""),
+            cleanedLines.joinToString("") { it.replace(WHITESPACE, "") },
+        ).distinct()
+    }
+
+    fun scanPreview(text: String): String = text.take(200)
+
+    const val TEXT_RECOGNITION_BUNDLED = "com.google.mlkit:text-recognition"
+    const val TEXT_RECOGNITION_UNBUNDLED = "com.google.android.gms:play-services-mlkit-text-recognition"
+    const val BARCODE_BUNDLED = "com.google.mlkit:barcode-scanning"
+
+    fun usesBundledTextRecognition(gradleText: String): Boolean =
+        gradleText.contains(TEXT_RECOGNITION_BUNDLED) &&
+            !gradleText.contains(TEXT_RECOGNITION_UNBUNDLED)
+
+    private val WHITESPACE = Regex("\\s+")
+
+    private fun collectOcr(text: String, out: MutableSet<String>) {
         BASE58_TOKEN.findAll(text).forEach { match ->
             if (isMint(match.value)) out += match.value
         }
         Extractor.links(text).forEach { out += it.url }
-        BASE64_TX.findAll(text.replace("\\s".toRegex(), "")).forEach { match ->
+        BASE64_TX.findAll(text.replace(WHITESPACE, "")).forEach { match ->
             val decoded = runCatching { Base64.getDecoder().decode(match.value) }.getOrNull()
             if (decoded != null && decoded.size >= 64) out += match.value
         }
-        return out.toList()
     }
 
     fun shortLabel(value: String): String {

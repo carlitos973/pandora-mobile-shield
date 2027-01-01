@@ -19,6 +19,7 @@ class VoipCallListenerService : NotificationListenerService() {
         val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
         val template = extras?.getString(Notification.EXTRA_TEMPLATE)
         val callStyle = VoipCallParser.isCallStyleTemplate(template)
+        val channelId = if (android.os.Build.VERSION.SDK_INT >= 26) sbn.notification.channelId else null
         val parsed = VoipCallParser.parse(
             packageName = pkg,
             category = sbn.notification.category,
@@ -26,11 +27,24 @@ class VoipCallListenerService : NotificationListenerService() {
             text = text,
             subText = subText,
             callStyle = callStyle,
+            channelId = channelId,
+            tag = sbn.tag,
         )
         if (com.squeezecoin.pandorashield.call.CallStatusFilter.isStatusNotification(title, text, subText)) return
+        val facts = VoipNotificationFacts(
+            packageName = pkg,
+            channelId = channelId,
+            category = sbn.notification.category,
+            title = title,
+            text = text,
+            subText = subText,
+            callStyle = callStyle,
+            tag = sbn.tag,
+        )
         val notice = parsed ?: if (
             VoipCallParser.isKnownPackage(pkg) &&
-            (sbn.notification.category.equals("call", true) || callStyle)
+            (sbn.notification.category.equals("call", true) || callStyle) &&
+            !(VoipCallParser.isStrictMessagingApp(pkg) && !VoipCallParser.isStrictMessagingCall(facts))
         ) {
             VoipCallParser.fallback(pkg, title, text, subText)
         } else {

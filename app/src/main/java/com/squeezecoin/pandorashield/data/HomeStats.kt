@@ -91,8 +91,10 @@ object HomeStats {
 
     fun isCaCheck(row: ReceiptEntity): Boolean {
         if (row.kind == "CA" || row.kind == "TX") return true
+        if (row.sourceKind == "CA" || row.sourceKind == "TX") return true
         if (row.sourceKind == "NOTIFY_ALL" && !isNotificationLog(row) && Extractor.isSolanaAddress(row.subject)) return true
         if (row.kind in setOf("SHARE", "CLIPBOARD", "MANUAL") && Extractor.isSolanaAddress(row.subject)) return true
+        if (row.sourceKind in setOf("SHARE", "CLIPBOARD", "MANUAL") && Extractor.isSolanaAddress(row.subject)) return true
         return false
     }
 

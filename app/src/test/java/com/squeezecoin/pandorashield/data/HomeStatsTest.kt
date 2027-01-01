@@ -67,6 +67,32 @@ class HomeStatsTest {
     }
 
     @Test
+    fun upgradeRepairKeepsCaReceiptsAndHomeCountsThem() {
+        val mint = "AmSLebuF5rPu1GeWswy9TV5baQtQzKVsGGrK5raEbunt"
+        val cas = (1..23).map { index ->
+            receipt(
+                "ca$index",
+                if (index % 2 == 0) "MANUAL" else "CA",
+                if (index % 2 == 0) "MANUAL" else "CA",
+                "PASS",
+                mint,
+                "Checked",
+                "Mint checked",
+                index.toLong(),
+            )
+        }
+        val junkCall = receipt("junk", "VOIP_CALL", "CALL", "HOLD", "Unknown caller", "Not trusted", "chat summary", 100, "org.telegram.messenger")
+        val rows = cas + junkCall
+        val plan = com.squeezecoin.pandorashield.call.CallHistoryRepair.plan(rows, emptyList())
+        assertThat(plan.deleteIds).doesNotContain("ca1")
+        assertThat(plan.deleteIds.none { it.startsWith("ca") }).isTrue()
+        val after = rows.filter { it.receiptId !in plan.deleteIds }
+        assertThat(HomeStats.counts(after).casChecked).isEqualTo(23)
+        assertThat(HomeStats.rows(HomeStatKind.CAS, after)).hasSize(23)
+        assertThat(after.count { HomeStats.isCaCheck(it) }).isEqualTo(23)
+    }
+
+    @Test
     fun emptyListsHaveCopy() {
         assertThat(HomeStats.emptyState(HomeStatKind.LINKS)).isEqualTo("No links scanned yet.")
         assertThat(HomeStats.emptyState(HomeStatKind.CALLS)).isEqualTo("No calls screened yet.")

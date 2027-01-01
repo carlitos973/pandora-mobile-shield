@@ -47,6 +47,41 @@ class ScanCaptureTest {
     }
 
     @Test
+    fun recordedMlKitTwoLineSqueezeImageExtractsTheCa() {
+        val recordedText = "\$SQUEEZE CA:\n$squeeze"
+        val recordedLines = listOf("\$SQUEEZE CA:", squeeze)
+        val values = ScanCapture.fromRecordedOcr(recordedText, recordedLines)
+        assertThat(values).containsExactly(squeeze)
+        assertThat(ScanCapture.fromOcr(recordedText)).containsExactly(squeeze)
+        assertThat(ScanCapture.scanPreview(recordedText)).isEqualTo(recordedText)
+        assertThat(ScanCapture.ocrMessage(values, failed = false)).isNull()
+    }
+
+    @Test
+    fun ocrJoinsACaSplitAcrossLinesAndStripsSpacesWithoutSubstitutingLetters() {
+        val split = squeeze.take(22) + "\n" + squeeze.drop(22)
+        assertThat(ScanCapture.fromRecordedOcr(split, split.lines())).containsExactly(squeeze)
+        val spaced = squeeze.take(10) + " " + squeeze.drop(10)
+        assertThat(ScanCapture.fromOcr(spaced)).containsExactly(squeeze)
+        val withLetterO = "O" + squeeze.drop(1)
+        assertThat(ScanCapture.fromOcr(withLetterO)).doesNotContain(withLetterO)
+        assertThat(ScanCapture.fromOcr(withLetterO)).doesNotContain(squeeze)
+        assertThat(ScanCapture.isMint(withLetterO)).isFalse()
+        assertThat(ScanCapture.fromOcr("0" + squeeze.drop(1))).doesNotContain(squeeze)
+    }
+
+    @Test
+    fun bundledMlKitTextRecognitionDoesNotNeedAPlayServicesDownload() {
+        val gradle = listOf(
+            java.io.File("build.gradle.kts"),
+            java.io.File("app/build.gradle.kts"),
+        ).first { it.exists() }.readText()
+        assertThat(ScanCapture.usesBundledTextRecognition(gradle)).isTrue()
+        assertThat(gradle).contains(ScanCapture.BARCODE_BUNDLED)
+        assertThat(gradle).doesNotContain(ScanCapture.TEXT_RECOGNITION_UNBUNDLED)
+    }
+
+    @Test
     fun emptyOrFailedOcrShowsAClearMessage() {
         assertThat(ScanCapture.ocrMessage(emptyList(), failed = false)).isEqualTo("No CA, link or transaction found")
         assertThat(ScanCapture.ocrMessage(emptyList(), failed = true)).isEqualTo("Could not read that photo")

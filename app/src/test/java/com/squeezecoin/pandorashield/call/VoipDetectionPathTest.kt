@@ -92,7 +92,14 @@ class VoipDetectionPathTest {
             VoipNotificationFacts("org.thoughtcrime.securesms", channelId = "calling", remoteText = "Maya Chen"),
         )
         val messenger = VoipCallParser.decide(
-            VoipNotificationFacts("com.facebook.orca", hasFullScreenIntent = true, title = "Jordan is calling"),
+            VoipNotificationFacts(
+                "com.facebook.orca",
+                channelId = "messenger_orca_call",
+                category = "call",
+                hasFullScreenIntent = true,
+                title = "Jordan is calling",
+                callStyle = true,
+            ),
         )
         val voice = VoipCallParser.decide(
             VoipNotificationFacts("com.google.android.apps.googlevoice", category = "call", title = "+1 754 236 9166"),
