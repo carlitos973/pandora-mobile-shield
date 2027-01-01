@@ -1,0 +1,140 @@
+package com.squeezecoin.pandorashield.engine
+
+/**
+ * Scam-call screening rules. STIR/SHAKEN verification is applied when the
+ * platform reports it (API 30+); older devices skip that signal.
+ *
+ * verificationStatus values match [android.telecom.Connection]:
+ * 0 NOT_VERIFIED, 1 PASSED, 2 FAILED.
+ */
+object CallRules {
+    const val VERIFICATION_NOT_VERIFIED = 0
+    const val VERIFICATION_PASSED = 1
+    const val VERIFICATION_FAILED = 2
+
+    fun decide(
+        number: String?,
+        verificationStatus: Int?,
+        sdkInt: Int,
+        userBlocklist: Collection<String>,
+        userAllowlist: Collection<String>,
+        contacts: Collection<String> = emptySet(),
+        filterNonContacts: Boolean = false,
+        silenceUnknown: Boolean = true,
+        rejectFailedStir: Boolean = true,
+        rejectBlocklist: Boolean = true,
+    ): CallDecision {
+        val normalized = normalizeNumber(number)
+        if (normalized.isEmpty() || normalized == "unknown" || normalized == "-1") {
+            return CallDecision(
+                action = if (silenceUnknown) CallAction.SILENCE else CallAction.FLAG,
+                gate = GateVerdict.HOLD,
+                reason = "Caller ID withheld or unknown. OTP-bot robocalls often hide the number.",
+                headline = "Unknown caller",
+            )
+        }
+        if (userAllowlist.any { numbersMatch(normalized, it) }) {
+            return CallDecision(CallAction.ALLOW, GateVerdict.PASS, "On your allow-list.", "Allowed caller")
+        }
+        if (userBlocklist.any { numbersMatch(normalized, it) }) {
+            return CallDecision(
+                action = if (rejectBlocklist) CallAction.REJECT else CallAction.SILENCE,
+                gate = GateVerdict.BLOCK,
+                reason = "This number is on your block list.",
+                headline = "Blocked number",
+            )
+        }
+        if (sdkInt >= 30 && verificationStatus == VERIFICATION_FAILED) {
+            return CallDecision(
+                action = if (rejectFailedStir) CallAction.REJECT else CallAction.SILENCE,
+                gate = GateVerdict.BLOCK,
+                reason = "STIR/SHAKEN caller-ID verification failed. The displayed number is likely spoofed.",
+                headline = "Spoofed caller ID",
+            )
+        }
+        val prefixHit = SCAM_PREFIXES.firstOrNull { normalized.startsWith(it) || normalized.startsWith("+$it") || digits(normalized).startsWith(it) }
+        if (prefixHit != null) {
+            return CallDecision(
+                action = CallAction.SILENCE,
+                gate = GateVerdict.HOLD,
+                reason = "Matches a known high-risk prefix ($prefixHit), often used by IRS/SSA/tech-support robocalls.",
+                headline = "High-risk prefix",
+            )
+        }
+        if (looksLikeWangiri(normalized)) {
+            return CallDecision(
+                action = CallAction.SILENCE,
+                gate = GateVerdict.HOLD,
+                reason = "Wangiri-style one-ring international pattern.",
+                headline = "Wangiri pattern",
+            )
+        }
+        val inContacts = contacts.any { numbersMatch(normalized, it) }
+        if (filterNonContacts && contacts.isNotEmpty() && !inContacts) {
+            return CallDecision(
+                action = CallAction.SILENCE,
+                gate = GateVerdict.HOLD,
+                reason = "Not in your contacts. Optional non-contacts filter is on.",
+                headline = "Not in contacts",
+            )
+        }
+        if (sdkInt >= 30 && verificationStatus == VERIFICATION_NOT_VERIFIED && !inContacts) {
+            return CallDecision(
+                action = CallAction.FLAG,
+                gate = GateVerdict.HOLD,
+                reason = "Caller ID was not verified (STIR/SHAKEN). Treat unexpected login-code requests as a scam.",
+                headline = "Unverified caller",
+            )
+        }
+        return CallDecision(
+            action = CallAction.ALLOW,
+            gate = GateVerdict.PASS,
+            reason = "No scam-call rule matched.",
+            headline = "Call allowed",
+        )
+    }
+
+    fun normalizeNumber(number: String?): String {
+        if (number.isNullOrBlank()) return ""
+        val trimmed = number.trim()
+        if (trimmed.equals("unknown", true) || trimmed == "-1" || trimmed == "-2") return "unknown"
+        val plus = trimmed.startsWith("+")
+        val d = digits(trimmed)
+        return if (plus) "+$d" else d
+    }
+
+    fun digits(number: String): String = number.filter { it.isDigit() }
+
+    fun numbersMatch(a: String, b: String): Boolean {
+        val da = digits(a)
+        val db = digits(b)
+        if (da.isEmpty() || db.isEmpty()) return false
+        if (da == db) return true
+        val short = if (da.length < db.length) da else db
+        val long = if (da.length < db.length) db else da
+        return short.length >= 10 && long.endsWith(short)
+    }
+
+    fun looksLikeWangiri(number: String): Boolean {
+        val d = digits(number)
+        // Short international callbacks that ring once: 12+ digits, not US/CA +1.
+        if (d.length < 11) return false
+        if (d.startsWith("1") && d.length == 11) return false
+        return WANGIRI_PREFIXES.any { d.startsWith(it) }
+    }
+
+    val SCAM_PREFIXES = listOf(
+        "1900", "1976", "1844", "1800", // frequently abused toll-free / premium patterns in US robocall reports
+        "232", "252", "284", "473", "649", "664", "721", "767", "784", "809", "829", "849", "868", "869", "876",
+        "900",
+    )
+
+    val WANGIRI_PREFIXES = listOf(
+        "232", "252", "284", "473", "649", "664", "767", "784", "809", "829", "849", "868", "869", "876", "881", "882", "883",
+    )
+
+    const val OTP_WARNING =
+        "No real company asks you to type a login code or SSN into a call they made. " +
+            "If this caller asked for a one-time code, password, or Social Security number, hang up. " +
+            "That is the OTP-bot robocall scam: they trigger a real login text, then pose as support to steal the code."
+}

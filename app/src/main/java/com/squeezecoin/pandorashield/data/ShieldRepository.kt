@@ -1,0 +1,185 @@
+package com.squeezecoin.pandorashield.data
+
+import android.content.Context
+import com.squeezecoin.pandorashield.engine.CoinGeckoProClient
+import com.squeezecoin.pandorashield.engine.GeckoTerminalClient
+import com.squeezecoin.pandorashield.engine.LocalOnlyVitalsClient
+import com.squeezecoin.pandorashield.engine.NullEngineClient
+import com.squeezecoin.pandorashield.engine.PandoraEngine
+import com.squeezecoin.pandorashield.engine.PandoraEngineClient
+import com.squeezecoin.pandorashield.engine.PandoraMcpClient
+import com.squeezecoin.pandorashield.engine.ScanKind
+import com.squeezecoin.pandorashield.engine.ScanResult
+import com.squeezecoin.pandorashield.engine.TokenVitalsClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class DashboardCounts(
+    val domainsBlocked: Long = 0,
+    val linksScanned: Long = 0,
+    val callsScreened: Long = 0,
+    val casChecked: Long = 0,
+)
+
+class ShieldRepository(private val context: Context) {
+    private val db = AppDatabase.get(context)
+    val settings = SettingsStore(context)
+
+    val receipts: Flow<List<ReceiptEntity>> = db.receipts().observe()
+    val blocked: Flow<List<BlockedDomain>> = db.blocked().observe()
+    val allowed: Flow<List<AllowDomain>> = db.allow().observe()
+    val blockedNumbers: Flow<List<UserNumber>> = db.numbers().observe("block")
+    val allowedNumbers: Flow<List<UserNumber>> = db.numbers().observe("allow")
+
+    val counts: Flow<DashboardCounts> = db.counters().observe().combine(settings.flow) { rows, _ ->
+        val map = rows.associate { it.key to it.value }
+        DashboardCounts(
+            domainsBlocked = map["domains_blocked"] ?: 0,
+            linksScanned = map["links_scanned"] ?: 0,
+            callsScreened = map["calls_screened"] ?: 0,
+            casChecked = map["cas_checked"] ?: 0,
+        )
+    }
+
+    suspend fun seedBlocklistIfNeeded() = withContext(Dispatchers.IO) {
+        if (db.blocked().count() > 0) return@withContext
+        val lines = context.assets.open("blocklist.txt").bufferedReader().readLines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .map { BlockedDomain(domain = it.lowercase(), source = "bundled") }
+        db.blocked().insertAll(lines)
+    }
+
+    suspend fun engine(): PandoraEngine {
+        val s = settings.current()
+        val block = db.blocked().allDomains()
+        val allow = db.allow().allDomains()
+        return PandoraEngine(
+            blocklist = { block },
+            allowlist = { allow },
+            vitalsClient = vitalsClient(s),
+            engineClient = engineClient(s),
+        )
+    }
+
+    suspend fun localEngine(): PandoraEngine {
+        val block = db.blocked().allDomains()
+        val allow = db.allow().allDomains()
+        return PandoraEngine(
+            blocklist = { block },
+            allowlist = { allow },
+            vitalsClient = LocalOnlyVitalsClient(),
+            engineClient = NullEngineClient(),
+        )
+    }
+
+    suspend fun scanAndStore(text: String, kind: ScanKind, localOnly: Boolean = false): Pair<ScanResult, ReceiptEntity> {
+        val eng = if (localOnly) localEngine() else engine()
+        val result = eng.scanText(text, kind)
+        val stored = store(result, eng)
+        bump(kind)
+        return result to stored
+    }
+
+    suspend fun scanDomainAndStore(host: String, kind: ScanKind): Pair<ScanResult, ReceiptEntity> {
+        val eng = localEngine()
+        val result = eng.scanDomain(host, kind)
+        val stored = store(result, eng)
+        if (kind == ScanKind.DNS && result.gate.name == "BLOCK") increment("domains_blocked")
+        return result to stored
+    }
+
+    suspend fun storeCall(result: ScanResult): ReceiptEntity {
+        val eng = localEngine()
+        val stored = store(result, eng)
+        increment("calls_screened")
+        return stored
+    }
+
+    suspend fun addAllowDomain(domain: String) {
+        db.allow().insert(AllowDomain(domain = domain.trim().lowercase()))
+    }
+
+    suspend fun removeAllowDomain(domain: String) = db.allow().delete(domain)
+
+    suspend fun addBlockDomain(domain: String) {
+        db.blocked().insert(BlockedDomain(domain = domain.trim().lowercase(), source = "user"))
+    }
+
+    suspend fun removeUserBlockDomain(domain: String) = db.blocked().deleteUser(domain)
+
+    suspend fun addNumber(number: String, type: String) {
+        db.numbers().insert(UserNumber(number = number.trim(), listType = type))
+    }
+
+    suspend fun removeNumber(number: String, type: String) = db.numbers().delete(number, type)
+
+    suspend fun blockedDomains(): List<String> = db.blocked().allDomains()
+    suspend fun allowDomains(): List<String> = db.allow().allDomains()
+    suspend fun blockNumbers(): List<String> = db.numbers().numbers("block")
+    suspend fun allowNumbers(): List<String> = db.numbers().numbers("allow")
+
+    suspend fun exportReceiptsJson(): String {
+        val arr = JSONArray()
+        db.receipts().all().forEach { row ->
+            arr.put(
+                JSONObject()
+                    .put("receipt", JSONObject(row.json))
+                    .put("sha256", row.hash),
+            )
+        }
+        return JSONObject()
+            .put("source", "pandora-mobile-shield")
+            .put("exported_at", System.currentTimeMillis())
+            .put("receipts", arr)
+            .toString(2)
+    }
+
+    private suspend fun store(result: ScanResult, eng: PandoraEngine): ReceiptEntity {
+        val (json, hash) = eng.receiptFor(result)
+        val row = ReceiptEntity(
+            receiptId = json.getString("receipt_id"),
+            hash = hash,
+            kind = result.kind.name,
+            gate = result.gate.name,
+            pandoraVerdict = result.pandoraVerdict,
+            subject = result.subject,
+            reason = result.reason,
+            headline = result.headline,
+            json = json.toString(),
+        )
+        db.receipts().insert(row)
+        return row
+    }
+
+    private suspend fun bump(kind: ScanKind) {
+        when (kind) {
+            ScanKind.LINK -> increment("links_scanned")
+            ScanKind.CA, ScanKind.SHARE, ScanKind.CLIPBOARD, ScanKind.MANUAL -> increment("cas_checked")
+            ScanKind.DNS -> increment("domains_blocked")
+            ScanKind.CALL -> increment("calls_screened")
+        }
+    }
+
+    private suspend fun increment(key: String) {
+        val cur = db.counters().get(key) ?: 0
+        db.counters().put(CounterEntity(key, cur + 1))
+    }
+
+    private fun vitalsClient(s: ShieldSettings): TokenVitalsClient = when {
+        s.paidCoinGecko && s.coinGeckoKey.isNotBlank() -> CoinGeckoProClient(s.coinGeckoKey)
+        s.freeVitals -> GeckoTerminalClient()
+        else -> LocalOnlyVitalsClient()
+    }
+
+    private fun engineClient(s: ShieldSettings): PandoraEngineClient =
+        if (s.paidPandoraMcp && s.mcpUrl.isNotBlank() && s.mcpToken.isNotBlank()) {
+            PandoraMcpClient(s.mcpUrl, s.mcpToken)
+        } else {
+            NullEngineClient()
+        }
+}
