@@ -55,6 +55,7 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
     fun setLinks(on: Boolean) = viewModelScope.launch { repo.settings.setLinks(on) }
     fun setCalls(on: Boolean) = viewModelScope.launch { repo.settings.setCalls(on) }
     fun setVoip(on: Boolean) = viewModelScope.launch { repo.settings.setVoip(on) }
+    fun setMatchVoipNames(on: Boolean) = viewModelScope.launch { repo.settings.setMatchVoipNames(on) }
     fun setCa(on: Boolean) = viewModelScope.launch { repo.settings.setCa(on) }
     fun setNxdomain(on: Boolean) = viewModelScope.launch { repo.settings.setNxdomain(on) }
     fun setNonContacts(on: Boolean) = viewModelScope.launch { repo.settings.setNonContacts(on) }

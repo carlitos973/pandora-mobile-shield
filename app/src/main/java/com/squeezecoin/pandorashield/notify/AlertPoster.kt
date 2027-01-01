@@ -34,6 +34,18 @@ object AlertPoster {
         )
     }
 
+    fun postVoipInContacts(context: Context, app: String, caller: String, receiptId: String?) {
+        post(
+            context,
+            CallAlert.IN_CONTACTS,
+            CallAlert.voipBody(app, caller),
+            GateVerdict.PASS,
+            receiptId,
+            headsUp = false,
+            bigText = false,
+        )
+    }
+
     fun postCallAlert(
         context: Context,
         trusted: Boolean,

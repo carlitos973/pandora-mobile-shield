@@ -2,7 +2,6 @@ package com.squeezecoin.pandorashield.call
 
 import android.content.Context
 import android.os.Build
-import android.provider.ContactsContract
 import com.squeezecoin.pandorashield.PandoraApp
 import com.squeezecoin.pandorashield.engine.CallRules
 import com.squeezecoin.pandorashield.engine.Flag
@@ -20,9 +19,14 @@ object VoipCallHandler {
         val app = PandoraApp.instance
         val settings = app.repo.settings.current()
         if (!settings.shieldEnabled || !settings.callScreen || !settings.voipWarnings) return
-        val contacts = loadContacts(context)
+        val nameMatch = if (settings.matchVoipNames) {
+            VoipNameMatch.decide(notice.caller, listOfNotNull(notice.caller, notice.number).joinToString(" "), ContactNameCache.snapshot())
+        } else {
+            VoipNameDecision(false, null, "VoIP name matching is off.")
+        }
+        val contacts = ContactNameCache.snapshot().flatMap { it.numbers }
         val subject = notice.number ?: notice.caller
-        val inContacts = notice.number != null && contacts.any { CallRules.numbersMatch(notice.number, it) }
+        val inContacts = nameMatch.inContacts || (notice.number != null && contacts.any { CallRules.numbersMatch(notice.number, it) })
         val decision = CallRules.decide(
             number = notice.number ?: if (notice.caller.equals("unknown", true)) "unknown" else notice.caller,
             verificationStatus = null,
@@ -33,20 +37,25 @@ object VoipCallHandler {
             filterNonContacts = settings.filterNonContacts,
             silenceUnknown = settings.silenceUnknown,
         )
-        val unknownName = notice.number == null && !notice.caller.equals("unknown", true)
         val gate = when {
-            decision.gate.name == "PASS" && inContacts -> decision.gate
-            decision.gate.name == "PASS" && unknownName -> com.squeezecoin.pandorashield.engine.GateVerdict.HOLD
-            decision.gate.name == "PASS" -> com.squeezecoin.pandorashield.engine.GateVerdict.HOLD
-            else -> decision.gate
+            decision.gate.name == "BLOCK" -> decision.gate
+            nameMatch.inContacts -> com.squeezecoin.pandorashield.engine.GateVerdict.PASS
+            decision.gate.name == "PASS" && inContacts && notice.number != null -> decision.gate
+            else -> com.squeezecoin.pandorashield.engine.GateVerdict.HOLD
         }
         val reason = buildString {
             append("${notice.app} call from ${notice.caller}")
             notice.number?.let { append(" ($it)") }
             append(". ")
-            if (inContacts) append("Caller matches a contact. ")
-            else if (notice.number == null) append("No phone number was in the notification. ")
-            else append("Caller is not in contacts. ")
+            if (nameMatch.inContacts) {
+                append("Matched by display name only. VoIP apps do not expose verified numbers to notification listeners. ")
+            } else if (inContacts) {
+                append("Caller matches a contact. ")
+            } else if (notice.number == null) {
+                append("No phone number was in the notification. ")
+            } else {
+                append("Caller is not in contacts. ")
+            }
             append(decision.reason)
             append(" Pandora cannot block ${notice.app} calls. ")
             append(CallRules.OTP_WARNING)
@@ -64,26 +73,10 @@ object VoipCallHandler {
         val dedup = listOf(notice.packageName.ifBlank { notice.app }, key, gate.name).joinToString("|")
         if (app.repo.receiptsSeen(dedup)) return
         val receipt = app.repo.storeCall(result, sourceKind = "VOIP_CALL", dedupeKey = dedup)
-        if (gate.name != "PASS") {
+        if (nameMatch.inContacts && gate.name != "BLOCK") {
+            AlertPoster.postVoipInContacts(context, notice.app, nameMatch.displayName ?: notice.caller, receipt.receiptId)
+        } else {
             VoipWarningOverlay.showOrNotify(context, notice, receipt.receiptId)
         }
-    }
-
-    private fun loadContacts(context: Context): Set<String> {
-        val out = mutableSetOf<String>()
-        try {
-            context.contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
-                null,
-                null,
-                null,
-            )?.use { c ->
-                val idx = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                while (c.moveToNext()) if (idx >= 0) out += c.getString(idx)
-            }
-        } catch (_: SecurityException) {
-        }
-        return out
     }
 }

@@ -17,5 +17,6 @@ class CallAlertTest {
     @Test
     fun voipAlertIsOneLineWithAppAndCaller() {
         assertThat(CallAlert.voipBody("WhatsApp", "Alex")).isEqualTo("WhatsApp · Alex")
+        assertThat(CallAlert.IN_CONTACTS).isEqualTo("In contacts")
     }
 }

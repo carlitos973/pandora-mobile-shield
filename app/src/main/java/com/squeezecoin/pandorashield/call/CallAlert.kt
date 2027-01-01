@@ -4,6 +4,7 @@ package com.squeezecoin.pandorashield.call
 object CallAlert {
     const val TRUSTED = "Trusted"
     const val NOT_TRUSTED = "Not trusted"
+    const val IN_CONTACTS = "In contacts"
 
     fun title(trusted: Boolean): String = if (trusted) TRUSTED else NOT_TRUSTED
 

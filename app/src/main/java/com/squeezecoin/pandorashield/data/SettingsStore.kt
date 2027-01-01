@@ -18,6 +18,7 @@ data class ShieldSettings(
     val linkScanner: Boolean = true,
     val callScreen: Boolean = true,
     val voipWarnings: Boolean = true,
+    val matchVoipNames: Boolean = true,
     val caCheck: Boolean = true,
     val nxdomain: Boolean = true,
     val filterNonContacts: Boolean = false,
@@ -40,6 +41,7 @@ class SettingsStore(private val context: Context) {
         val links = booleanPreferencesKey("links")
         val calls = booleanPreferencesKey("calls")
         val voip = booleanPreferencesKey("voip")
+        val matchVoipNames = booleanPreferencesKey("match_voip_names")
         val ca = booleanPreferencesKey("ca")
         val nxdomain = booleanPreferencesKey("nxdomain")
         val nonContacts = booleanPreferencesKey("non_contacts")
@@ -62,6 +64,7 @@ class SettingsStore(private val context: Context) {
             linkScanner = p[K.links] ?: true,
             callScreen = p[K.calls] ?: true,
             voipWarnings = p[K.voip] ?: true,
+            matchVoipNames = p[K.matchVoipNames] ?: true,
             caCheck = p[K.ca] ?: true,
             nxdomain = p[K.nxdomain] ?: true,
             filterNonContacts = p[K.nonContacts] ?: false,
@@ -85,6 +88,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setLinks(on: Boolean) = setBool(K.links, on)
     suspend fun setCalls(on: Boolean) = setBool(K.calls, on)
     suspend fun setVoip(on: Boolean) = setBool(K.voip, on)
+    suspend fun setMatchVoipNames(on: Boolean) = setBool(K.matchVoipNames, on)
     suspend fun setCa(on: Boolean) = setBool(K.ca, on)
     suspend fun setNxdomain(on: Boolean) = setBool(K.nxdomain, on)
     suspend fun setNonContacts(on: Boolean) = setBool(K.nonContacts, on)

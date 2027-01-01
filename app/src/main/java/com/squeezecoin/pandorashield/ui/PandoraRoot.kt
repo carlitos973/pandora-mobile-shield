@@ -761,6 +761,10 @@ private fun SettingsScreen(
         Toggle("Link scanner", s.linkScanner, vm::setLinks)
         Toggle("Call screening", s.callScreen, vm::setCalls)
         Toggle("VoIP call warnings", s.voipWarnings, vm::setVoip)
+        Toggle("Match VoIP names to contacts", s.matchVoipNames) {
+            vm.setMatchVoipNames(it)
+            if (it) onRequestContacts()
+        }
         Text("WhatsApp, Telegram, Signal, Google Voice, and Messenger calls never reach Android call screening. Pandora can warn before you answer, and it cannot block those calls.", color = Mute, fontSize = 12.sp)
         Toggle("CA / wallet check", s.caCheck, vm::setCa)
         Toggle("Block with NXDOMAIN (off = 0.0.0.0)", s.nxdomain, vm::setNxdomain)

@@ -25,6 +25,7 @@ class PandoraApp : Application() {
         instance = this
         repo = ShieldRepository(this)
         createChannels()
+        com.squeezecoin.pandorashield.call.ContactNameCache.start(this)
         appScope.launch {
             try {
                 repo.seedBlocklistIfNeeded()
