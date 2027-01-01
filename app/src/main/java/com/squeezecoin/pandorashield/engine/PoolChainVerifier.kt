@@ -54,6 +54,8 @@ class PoolChainVerifier(
             pool.copy(
                 onChainUsd = onChain,
                 onChainQuoteUsd = quoteUsd,
+                onChainTokenAmount = tokenAmt,
+                onChainQuoteAmount = quoteAmt,
                 staleFeed = stale,
                 dead = dead,
                 note = note,
@@ -71,7 +73,8 @@ class PoolChainVerifier(
             }
         }
         val owned = rpc.tokenAccountsByOwner(pool)
-        if (covers(owned, tokenMint, quoteMint)) return owned
+        val relevant = owned.filter { it.mint == tokenMint || it.mint == quoteMint }
+        if (relevant.size == 2 && covers(relevant, tokenMint, quoteMint)) return relevant
         return emptyList()
     }
 

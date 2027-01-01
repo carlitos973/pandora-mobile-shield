@@ -10,6 +10,7 @@ data class VpnShieldPlan(
     val dns4: String = DnsShieldVpnService.VPN_DNS4,
     val dns6: String = DnsShieldVpnService.VPN_DNS6,
     val routeDnsOnly: Boolean = true,
+    val mediaRouted: Boolean = false,
     val disallowOwnPackage: Boolean = true,
     val ownPackage: String,
 ) {

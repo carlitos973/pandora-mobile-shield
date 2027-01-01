@@ -14,22 +14,24 @@ object VerdictMapper {
             -> GateVerdict.BLOCK
             "NO RED FLAGS", "NO RED FLAGS FOUND", "NO_RED_FLAGS", "CLEAN", "PASS", "LEGITIMATE",
             -> GateVerdict.PASS
-            "CAUTION", "WATCH", "HOLD", "INCOMPLETE", "NOT ENOUGH DATA", "INSUFFICIENT EVIDENCE",
+            "INCOMPLETE", "NOT ENOUGH DATA", "INSUFFICIENT EVIDENCE",
             "INSUFFICIENT_EVIDENCE", "UNCLEAR",
+            -> GateVerdict.INCOMPLETE
+            "CAUTION", "WATCH", "HOLD",
             -> GateVerdict.HOLD
             else -> GateVerdict.HOLD
         }
     }
 
     fun pandoraFromGate(gate: GateVerdict, incomplete: Boolean = false): String = when {
-        incomplete && gate != GateVerdict.BLOCK -> "INSUFFICIENT EVIDENCE"
+        gate == GateVerdict.INCOMPLETE || (incomplete && gate != GateVerdict.BLOCK) -> "INSUFFICIENT EVIDENCE"
         gate == GateVerdict.BLOCK -> "HIGH RISK"
         gate == GateVerdict.HOLD -> "WATCH"
         else -> "CLEAN"
     }
 
     fun headline(gate: GateVerdict, incomplete: Boolean = false): String = when {
-        incomplete && gate != GateVerdict.BLOCK -> "NOT ENOUGH DATA"
+        gate == GateVerdict.INCOMPLETE || (incomplete && gate != GateVerdict.BLOCK) -> "NOT ENOUGH DATA"
         gate == GateVerdict.BLOCK -> "HIGH RISK"
         gate == GateVerdict.HOLD -> "CAUTION"
         else -> "NO RED FLAGS FOUND"
@@ -42,7 +44,7 @@ object VerdictMapper {
                 "Do not sign, swap, or connect a wallet. This mint or link tripped a Pandora red flag."
             else -> "Do not click its links and never connect your wallet."
         }
-        GateVerdict.HOLD -> when (kind) {
+        GateVerdict.HOLD, GateVerdict.INCOMPLETE -> when (kind) {
             ScanKind.CALL -> CallRules.OTP_WARNING
             else -> "Pause. Confirm the domain and contract address from an official source before you tap or sign."
         }
@@ -55,7 +57,7 @@ object VerdictMapper {
         val ambers = flags.any { it.level == "amber" }
         return when {
             reds -> "HIGH RISK" to GateVerdict.BLOCK
-            coreMissing >= 2 -> "INSUFFICIENT EVIDENCE" to GateVerdict.HOLD
+            coreMissing >= 2 -> "INSUFFICIENT EVIDENCE" to GateVerdict.INCOMPLETE
             ambers -> "WATCH" to GateVerdict.HOLD
             else -> "CLEAN" to GateVerdict.PASS
         }

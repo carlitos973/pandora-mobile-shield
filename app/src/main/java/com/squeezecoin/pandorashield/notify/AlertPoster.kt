@@ -21,10 +21,14 @@ object AlertPoster {
         post(context, title, body, result.gate, receiptId)
     }
 
+    fun postVoipWarning(context: Context, title: String, reason: String) {
+        post(context, "VOIP-NOTIFY · WARN ONLY · $title", "$reason\n\nPandora cannot block this app call.", GateVerdict.HOLD, null)
+    }
+
     fun postCallWarning(context: Context, number: String, reason: String) {
         post(
             context,
-            "Call screened · HOLD",
+            "TELECOM · CAN BLOCK · HOLD",
             "$number\n$reason\n\n${com.squeezecoin.pandorashield.engine.CallRules.OTP_WARNING}",
             GateVerdict.HOLD,
             null,
@@ -45,7 +49,7 @@ object AlertPoster {
         )
         val color = when (gate) {
             GateVerdict.BLOCK -> 0xFFFF5C5C.toInt()
-            GateVerdict.HOLD -> 0xFFFFA94D.toInt()
+            GateVerdict.HOLD, GateVerdict.INCOMPLETE -> 0xFFFFA94D.toInt()
             GateVerdict.PASS -> 0xFF51CF66.toInt()
         }
         val n = NotificationCompat.Builder(context, PandoraApp.CH_ALERTS)

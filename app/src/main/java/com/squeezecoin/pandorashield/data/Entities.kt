@@ -39,6 +39,12 @@ data class ReceiptEntity(
     val headline: String,
     val json: String,
     val createdAt: Long = System.currentTimeMillis(),
+    val sourceKind: String = "NOTIFY_ALL",
+    val flagged: Boolean = false,
+    val dedupeKey: String? = null,
+    val dedupKey: String? = null,
+    val capabilityBadge: String = "WARN_ONLY",
+    val packageName: String? = null,
 )
 
 @Entity(tableName = "counters")

@@ -204,11 +204,23 @@ class PandoraEngine(
                     .put("symbol", v.symbol)
                     .put("name", v.name)
                     .put("liquidity_usd", vitalRecord(v, "liquidity", v.liquidityUsd))
+                    .put("main_pool_usd", vitalRecord(v, "main pool", v.mainPoolLiquidityUsd))
                     .put("first_pool_age_hours", vitalRecord(v, "age hours", v.firstPoolAgeHours))
+                    .put("launch_date", vitalRecord(v, "age hours", v.launchDate))
+                    .put("launch_signature", v.launchSignature)
+                    .put("main_pool_dex", v.mainPoolDex)
+                    .put("main_pool_address", v.mainPoolAddress)
+                    .put("lp_status", vitalRecord(v, "lp lock", v.lpStatus))
                     .put("holders_count", vitalRecord(v, "holders", v.holdersCount))
+                    .put("supply", vitalRecord(v, "supply", v.supply))
                     .put("mint_authority", vitalRecord(v, "mint authority", v.mintAuthority))
                     .put("freeze_authority", vitalRecord(v, "freeze authority", v.freezeAuthority))
                     .put("price_usd", vitalRecord(v, "price", v.priceUsd))
+                    .put("fdv_usd", vitalRecord(v, "fdv", v.fdvUsd))
+                    .put("market_cap_usd", vitalRecord(v, "market cap", v.marketCapUsd))
+                    .put("volume_h24_usd", vitalRecord(v, "volume", v.volumeH24Usd))
+                    .put("top10_pct", vitalRecord(v, "top10", v.top10Pct))
+                    .put("circulating_note", v.circulatingNote)
                     .put("developer_holding_pct", vitalRecord(v, "developer holding", v.developerHoldingPct))
                     .put("source", v.source),
             )
@@ -254,18 +266,18 @@ class PandoraEngine(
     }
 
     private fun worst(results: List<ScanResult>): ScanResult {
-        val rank = mapOf(GateVerdict.BLOCK to 3, GateVerdict.HOLD to 2, GateVerdict.PASS to 1)
+        val rank = mapOf(GateVerdict.BLOCK to 4, GateVerdict.HOLD to 3, GateVerdict.INCOMPLETE to 2, GateVerdict.PASS to 1)
         return results.maxBy { rank[it.gate] ?: 0 }
     }
 
     private fun hold(kind: ScanKind, subject: String, reason: String) = ScanResult(
         kind = kind,
         subject = subject,
-        gate = GateVerdict.HOLD,
+        gate = GateVerdict.INCOMPLETE,
         headline = "NOT ENOUGH DATA",
         pandoraVerdict = "INSUFFICIENT EVIDENCE",
         reason = reason,
-        nextStep = VerdictMapper.nextStep(GateVerdict.HOLD, kind),
+        nextStep = VerdictMapper.nextStep(GateVerdict.INCOMPLETE, kind),
         flags = listOf(Flag("amber", "incomplete", reason, "local")),
         gaps = listOf(reason),
     )

@@ -82,6 +82,7 @@ fun PandoraRoot(
     onRequestVpn: () -> Unit,
     onRequestCallRole: () -> Unit,
     onRequestContacts: () -> Unit,
+    onRequestOverlay: () -> Unit,
     onToggleVpn: (Boolean) -> Unit,
     vpnRunning: Boolean,
     initialScan: String? = null,
@@ -93,6 +94,7 @@ fun PandoraRoot(
             onRequestNotificationAccess = onRequestNotificationAccess,
             onRequestVpn = onRequestVpn,
             onRequestCallRole = onRequestCallRole,
+            onRequestOverlay = onRequestOverlay,
             onDone = { vm.finishOnboarding() },
         )
         return
@@ -127,7 +129,7 @@ fun PandoraRoot(
                 1 -> ScanScreen(vm, initialScan)
                 2 -> ReceiptsScreen(vm)
                 3 -> ListsScreen(vm)
-                else -> SettingsScreen(vm, onRequestContacts, onRequestNotificationAccess, onRequestCallRole, onRequestVpn)
+                else -> SettingsScreen(vm, onRequestContacts, onRequestNotificationAccess, onRequestCallRole, onRequestVpn, onRequestOverlay)
             }
         }
     }
@@ -237,7 +239,7 @@ private fun ScanScreen(vm: ShieldViewModel, initial: String?) {
 fun VerdictCard(result: ScanResult) {
     val color = when (result.gate.name) {
         "BLOCK" -> BlockRed
-        "HOLD" -> HoldAmber
+        "HOLD", "INCOMPLETE" -> HoldAmber
         else -> PassGreen
     }
     val context = LocalContext.current
@@ -247,6 +249,27 @@ fun VerdictCard(result: ScanResult) {
                 Text(result.gate.name, color = Color(0xFF10140A), fontWeight = FontWeight.Black, fontSize = 28.sp)
                 Text(result.headline, color = Color(0xFF10140A), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Text(result.pandoraVerdict, color = Color(0xFF10140A))
+                result.receiptHash?.let { hash ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(hash, color = Color(0xFF10140A), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                    Text(
+                        result.anchorSignature?.let { "Anchor $it" } ?: "Not anchored",
+                        color = Color(0xFF10140A),
+                        fontSize = 12.sp,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("receipt-hash", hash))
+                        }) { Text("Copy hash", color = Color(0xFF10140A), fontWeight = FontWeight.Bold) }
+                        TextButton(onClick = {
+                            val json = result.receiptJson ?: return@TextButton
+                            val computed = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceiptJson(json)
+                            val msg = if (computed == hash) "Receipt hash verified" else "Receipt hash mismatch"
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                        }) { Text("Verify", color = Color(0xFF10140A), fontWeight = FontWeight.Bold) }
+                    }
+                }
             }
         }
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
@@ -263,6 +286,7 @@ fun VerdictCard(result: ScanResult) {
                 Text(result.subject, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Cream)
                 if (v != null) {
                     VitalGrid(v)
+                    v.circulatingNote?.let { Text(it, color = Mute, fontSize = 12.sp) }
                     if (v.fromCache) Text("Showing cached vitals because live sources failed.", color = HoldAmber, fontSize = 12.sp)
                     v.sources.forEach { s ->
                         Text("${s.name}: ${if (s.ok) "ok" else s.detail}", color = if (s.ok) PassGreen else HoldAmber, fontSize = 12.sp)
@@ -317,12 +341,32 @@ private fun TokenLogo(url: String?, fallback: String) {
 private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
     val cells = listOf(
         checkedVital(v, "Liquidity", "liquidity", v.liquidityUsd?.let { "$" + "%,.0f".format(it) }, v.liquidityUsd?.let { if (it < 5_000) "red" else "ok" }),
-        checkedVital(v, "Main pool", null, v.mainPoolLiquidityUsd?.let { "$" + "%,.0f".format(it) }, if (v.mainPoolLiquidityUsd != null) "ok" else null),
-        checkedVital(v, "Age", "age hours", v.firstPoolAgeHours?.let { com.squeezecoin.pandorashield.engine.TokenRules.ago(it) }, v.firstPoolAgeHours?.let { if (it < 2) "red" else if (it < 24) "amber" else "ok" }),
+        checkedVital(
+            v,
+            "Main pool",
+            "main pool",
+            v.mainPoolLiquidityUsd?.let { usd ->
+                val dex = v.mainPoolDex ?: "pool"
+                val addr = v.mainPoolAddress?.let { shortAddr(it) } ?: ""
+                "$" + "%,.0f".format(usd) + " · $dex" + if (addr.isNotBlank()) " · $addr" else ""
+            },
+            if (v.mainPoolLiquidityUsd != null) "ok" else null,
+        ),
+        checkedVital(
+            v,
+            "Age",
+            "age hours",
+            v.firstPoolAgeHours?.let { age ->
+                val ago = com.squeezecoin.pandorashield.engine.TokenRules.ago(age)
+                if (v.launchDate != null) "${v.launchDate} · $ago" else ago
+            },
+            v.firstPoolAgeHours?.let { if (it < 2) "red" else if (it < 24) "amber" else "ok" },
+        ),
         checkedVital(v, "Price", "price", v.priceUsd?.let { com.squeezecoin.pandorashield.engine.LiquidityMath.formatPrice(it) }, if (v.priceUsd != null) "ok" else null),
-        checkedVital(v, "FDV", null, v.fdvUsd?.let { "$" + "%,.0f".format(it) }, if (v.fdvUsd != null) "ok" else null),
-        checkedVital(v, "Market cap", null, v.marketCapUsd?.let { "$" + "%,.0f".format(it) }, if (v.marketCapUsd != null) "ok" else null),
-        checkedVital(v, "24h volume", null, v.volumeH24Usd?.let { "$" + "%,.0f".format(it) }, if (v.volumeH24Usd != null) "ok" else null),
+        checkedVital(v, "FDV", "fdv", v.fdvUsd?.let { "$" + "%,.0f".format(it) }, if (v.fdvUsd != null) "ok" else null),
+        checkedVital(v, "Market cap", "market cap", v.marketCapUsd?.let { "$" + "%,.0f".format(it) }, if (v.marketCapUsd != null) "ok" else null),
+        checkedVital(v, "Supply", "supply", v.supply, if (v.supply != null) "ok" else null),
+        checkedVital(v, "24h volume", "volume", v.volumeH24Usd?.let { "$" + "%,.0f".format(it) }, if (v.volumeH24Usd != null) "ok" else null),
         vital(
             "Pools",
             when {
@@ -332,10 +376,11 @@ private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
             },
             if (v.poolCount != null) "ok" else null,
         ),
-        checkedVital(v, "Holders", "holders", v.holdersCount?.toString(), v.holdersCount?.let { if (it < 100) "amber" else "ok" }),
-        checkedVital(v, "Top 10", null, v.top10Pct?.let { "%.1f%%".format(it) }, if (v.top10Pct != null) "ok" else null),
+        holderVital(v),
+        checkedVital(v, "Top 10", "top10", v.top10Pct?.let { "%.1f%%".format(it) }, if (v.top10Pct != null) "ok" else null),
         checkedVital(v, "Mint auth", "mint authority", v.mintAuthority?.let { if (it == "yes") "active" else "renounced" }, v.mintAuthority?.let { if (it == "yes") "red" else "ok" }),
         checkedVital(v, "Freeze auth", "freeze authority", v.freezeAuthority?.let { if (it == "yes") "active" else "renounced" }, v.freezeAuthority?.let { if (it == "yes") "amber" else "ok" }),
+        checkedVital(v, "LP lock", "lp lock", v.lpStatus, if (v.lpStatus == "burned" || v.lpStatus == "locked") "ok" else "amber"),
     )
     cells.chunked(2).forEach { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -349,13 +394,14 @@ private fun VitalGrid(v: com.squeezecoin.pandorashield.engine.TokenVitals) {
                 val caution = cell.level == "caution"
                 Card(
                     Modifier.weight(1f),
-                    colors = CardDefaults.cardColors(containerColor = if (caution) Color(0xFF3A2A10) else Ink),
+                    colors = CardDefaults.cardColors(containerColor = if (caution) Color(0xFF3A2A10) else Color(0xFF1C2330)),
                     shape = RoundedCornerShape(10.dp),
                     border = if (caution) androidx.compose.foundation.BorderStroke(1.dp, HoldAmber) else null,
                 ) {
                     Column(Modifier.padding(10.dp)) {
-                        Text(cell.value, color = if (caution) HoldAmber else c, fontWeight = FontWeight.Bold)
+                        Text(cell.value, color = if (caution) HoldAmber else Cream, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Text(cell.label, color = Mute, fontSize = 11.sp)
+                        cell.reason?.let { Text(it, color = if (caution) HoldAmber else Mute, fontSize = 10.sp) }
                     }
                 }
             }
@@ -378,13 +424,32 @@ private fun checkedVital(
     if (value == null) return VitalCell(label, "Unconfirmed", "caution")
     val check = field?.let { f -> v.checks.firstOrNull { it.field == f } }
     val confirmed = check?.status == "confirmed"
-    if (confirmed) return VitalCell(label, value, riskLevel)
+    if (confirmed) return VitalCell(label, value, riskLevel, "Verified · ${check?.sourceA ?: "Solana RPC"}")
     val source = when {
         check == null -> v.source
         check.sourceB.isNullOrBlank() || check.valueB == "unavailable" -> "${check.sourceA} only"
         else -> "${check.sourceA} and ${check.sourceB}"
     }
-    return VitalCell(label, "$value Unconfirmed, $source", "caution")
+    val why = check?.note?.takeIf { it.isNotBlank() }
+    return VitalCell(label, "$value Unconfirmed, $source", "caution", why)
+}
+
+private fun shortAddr(value: String): String =
+    if (value.length <= 10) value else value.take(4) + "…" + value.takeLast(4)
+
+private fun holderVital(v: com.squeezecoin.pandorashield.engine.TokenVitals): VitalCell {
+    val check = v.checks.firstOrNull { it.field == "holders" }
+    val value = v.holdersCount?.toString()
+    if (check?.status == "confirmed" && value != null) {
+        return VitalCell("Holders", value, if (v.holdersCount < 100) "amber" else "ok", "Verified · Solana RPC")
+    }
+    if (value == null) return VitalCell("Holders", "Unconfirmed", "caution")
+    val both = listOfNotNull(
+        check?.valueA?.takeIf { it != "unavailable" }?.let { "${check.sourceA} $it" },
+        check?.valueB?.takeIf { it != "unavailable" }?.let { "${check.sourceB} $it" },
+    ).joinToString(" · ")
+    val reason = check?.note ?: "holder count not verified on-chain"
+    return VitalCell("Holders", "$value Unconfirmed, ${both.ifBlank { reason }}", "caution")
 }
 
 @Composable
@@ -434,17 +499,49 @@ private fun ReceiptsScreen(vm: ShieldViewModel) {
         context.startActivity(Intent.createChooser(send, "Export receipts"))
         vm.exportJson.value = null
     }
+    var showAll by remember { mutableStateOf(false) }
+    var sourceFilter by remember { mutableStateOf("ALL") }
+    var verdictFilter by remember { mutableStateOf("ALL") }
+    var flaggedOnly by remember { mutableStateOf(false) }
+    val visible = rows.filter { row ->
+        val feedOk = showAll || row.flagged || row.gate != "PASS"
+        val sourceOk = sourceFilter == "ALL" || row.sourceKind == sourceFilter ||
+            (sourceFilter == "NOTIFY" && row.sourceKind == "NOTIFY_ALL") ||
+            (sourceFilter == "PSTN" && row.sourceKind == "PSTN_CALL") ||
+            (sourceFilter == "VOIP" && row.sourceKind == "VOIP_CALL")
+        val verdictOk = verdictFilter == "ALL" || row.gate == verdictFilter
+        val flagOk = !flaggedOnly || row.flagged
+        feedOk && sourceOk && verdictOk && flagOk
+    }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Receipt history", color = Lemon, fontWeight = FontWeight.Bold)
+            Text(if (showAll) "All Feed" else "Flagged feed", color = Lemon, fontWeight = FontWeight.Bold)
             TextButton(onClick = { vm.export() }) { Text("Export JSON", color = Lemon) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { showAll = false }) { Text("Flagged", color = if (!showAll) Lemon else Mute) }
+            TextButton(onClick = { showAll = true }) { Text("All Feed", color = if (showAll) Lemon else Mute) }
+        }
+        Text("VoIP calls are warn-only. Pandora cannot block WhatsApp, Telegram, Signal, or other app calls.", color = Mute, fontSize = 12.sp)
+        if (showAll) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("ALL", "DNS", "NOTIFY", "PSTN", "VOIP").forEach { item ->
+                    TextButton(onClick = { sourceFilter = item }) { Text(item, color = if (sourceFilter == item) Lemon else Mute, fontSize = 12.sp) }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("ALL", "PASS", "HOLD", "BLOCK", "INCOMPLETE").forEach { item ->
+                    TextButton(onClick = { verdictFilter = item }) { Text(item, color = if (verdictFilter == item) Lemon else Mute, fontSize = 12.sp) }
+                }
+            }
+            TextButton(onClick = { flaggedOnly = !flaggedOnly }) { Text(if (flaggedOnly) "Flagged only" else "Any flag state", color = Lemon) }
         }
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (rows.isEmpty()) Text("No receipts yet.", color = Mute)
-            rows.forEach { ReceiptRow(it) }
+            if (visible.isEmpty()) Text("No receipts yet.", color = Mute)
+            visible.forEach { ReceiptRow(it) }
         }
     }
 }
@@ -453,16 +550,27 @@ private fun ReceiptsScreen(vm: ShieldViewModel) {
 private fun ReceiptRow(row: ReceiptEntity) {
     val color = when (row.gate) {
         "BLOCK" -> BlockRed
-        "HOLD" -> HoldAmber
+        "HOLD", "INCOMPLETE" -> HoldAmber
         else -> PassGreen
     }
     val time = SimpleDateFormat("MMM d HH:mm", Locale.US).format(Date(row.createdAt))
+    var open by remember { mutableStateOf(false) }
     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(12.dp)) {
-            Text("${row.gate} · ${row.pandoraVerdict}", color = color, fontWeight = FontWeight.Bold)
+            val badge = when (row.sourceKind) {
+                "PSTN_CALL" -> "TELECOM · CAN BLOCK"
+                "VOIP_CALL" -> "VOIP-NOTIFY · WARN ONLY"
+                else -> row.sourceKind
+            }
+            Text("${row.gate} · ${row.pandoraVerdict} · $badge", color = color, fontWeight = FontWeight.Bold)
             Text(row.subject, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             Text(row.reason, fontSize = 13.sp, maxLines = 3)
             Text("$time · ${row.receiptId} · ${row.hash.take(16)}…", color = Mute, fontSize = 11.sp)
+            TextButton(onClick = { open = !open }) { Text(if (open) "Hide payload" else "Show raw / hashed payload", color = Lemon) }
+            if (open) {
+                Text(row.hash, color = Cream, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                Text(row.json, color = Mute, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            }
         }
     }
 }
@@ -509,6 +617,7 @@ private fun SettingsScreen(
     onNotifAccess: () -> Unit,
     onCallRole: () -> Unit,
     onVpn: () -> Unit,
+    onOverlay: () -> Unit,
 ) {
     val s by vm.settings.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -516,6 +625,8 @@ private fun SettingsScreen(
         Toggle("DNS shield layer", s.dnsShield, vm::setDns)
         Toggle("Link scanner", s.linkScanner, vm::setLinks)
         Toggle("Call screening", s.callScreen, vm::setCalls)
+        Toggle("VoIP call warnings", s.voipWarnings, vm::setVoip)
+        Text("WhatsApp, Telegram, Signal, Google Voice, and Messenger calls never reach Android call screening. Pandora can warn before you answer, and it cannot block those calls.", color = Mute, fontSize = 12.sp)
         Toggle("CA / wallet check", s.caCheck, vm::setCa)
         Toggle("Block with NXDOMAIN (off = 0.0.0.0)", s.nxdomain, vm::setNxdomain)
         Toggle("Clipboard check in foreground", s.clipboardCheck, vm::setClipboard)
@@ -528,6 +639,7 @@ private fun SettingsScreen(
         Toggle("Paid Pandora MCP scans (off by default)", s.paidPandoraMcp, vm::setPaidMcp)
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = onNotifAccess) { Text("Open notification access", color = Lemon) }
+        TextButton(onClick = onOverlay) { Text("Allow display over other apps", color = Lemon) }
         TextButton(onClick = onCallRole) { Text("Set call-screening role", color = Lemon) }
         TextButton(onClick = onVpn) { Text("Grant VPN permission", color = Lemon) }
         Text(
@@ -559,6 +671,7 @@ private fun OnboardingScreen(
     onRequestNotificationAccess: () -> Unit,
     onRequestVpn: () -> Unit,
     onRequestCallRole: () -> Unit,
+    onRequestOverlay: () -> Unit,
     onDone: () -> Unit,
 ) {
     var step by remember { mutableIntStateOf(0) }
@@ -568,6 +681,8 @@ private fun OnboardingScreen(
         "Notification access lets Pandora read message previews from Messages, Telegram, X, SimpleX, WhatsApp, and Signal. She does not ask for READ_SMS." to "Open notification access",
         "The web shield is a local VPN that only filters DNS. There is no remote VPN server. Normal browsing keeps working." to "Allow VPN",
         "Call screening uses Android's call-screening role. Your dialer stays in place. Pandora can silence or reject scam patterns and warn you about OTP-bot robocalls." to "Set call screening",
+        "WhatsApp, Telegram, Signal, Google Voice, and Messenger calls do not reach call screening. Notification access lets Pandora see those incoming-call alerts and warn you. Pandora cannot block them." to "Open notification access",
+        "Display over other apps lets Pandora put that warning on screen before you answer. If you skip it, the warning falls back to a high-priority notification." to "Allow display over apps",
         "You can paste or share a CA from Phantom, Solflare, X, or Telegram for a verdict card and a SHA-256 receipt." to "Finish",
     )
     val (body, cta) = pages[step]
@@ -594,6 +709,8 @@ private fun OnboardingScreen(
                         2 -> onRequestNotificationAccess()
                         3 -> onRequestVpn()
                         4 -> onRequestCallRole()
+                        5 -> onRequestNotificationAccess()
+                        6 -> onRequestOverlay()
                     }
                     if (step < pages.lastIndex) step++ else onDone()
                 },

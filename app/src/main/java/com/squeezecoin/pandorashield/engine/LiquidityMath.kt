@@ -12,6 +12,8 @@ data class PoolView(
     val tradesH24: Int? = null,
     val onChainUsd: Double? = null,
     val onChainQuoteUsd: Double? = null,
+    val onChainTokenAmount: Double? = null,
+    val onChainQuoteAmount: Double? = null,
     val staleFeed: Boolean = false,
     val dead: Boolean = false,
     val note: String? = null,

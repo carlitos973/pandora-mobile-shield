@@ -80,6 +80,7 @@ class NetworkPathTest {
         val plan = VpnShieldPlan.forPackage("com.squeezecoin.pandorashield.debug")
         assertThat(plan.excludesOwnTraffic()).isTrue()
         assertThat(plan.routeDnsOnly).isTrue()
+        assertThat(plan.mediaRouted).isFalse()
         assertThat(plan.disallowOwnPackage).isTrue()
     }
 

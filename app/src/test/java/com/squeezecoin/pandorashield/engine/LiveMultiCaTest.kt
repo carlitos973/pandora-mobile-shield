@@ -38,6 +38,7 @@ class LiveMultiCaTest {
             val match = liquidityMatch(confirmedLiq, dexLiq)
 
             rows += reportRow(label, mint, vitals, scan, dexLiq, match, receipt, hash)
+            File("/tmp/live-multi-ca.txt").writeText(rows.joinToString("\n\n"))
             if (label == "USDC") {
                 rows += "Requested USDC address EPjFWvLd8DQ2vKkUdPsLp2Yrd2bfGCLRHeDJD98nDsrr is not a Solana account; freeze-authority check used Circle USDC $mint"
             }
@@ -48,6 +49,21 @@ class LiveMultiCaTest {
             }
             if (match.startsWith("MISMATCH")) {
                 failures += "$label confirmed liquidity ${vitals.liquidityUsd} vs DexScreener $dexLiq ($match)"
+            }
+            val cachedLaunch = LaunchCache.get(mint)
+            val chainLaunch = if (cachedLaunch != null) {
+                LaunchLookup(blockTimeSec = cachedLaunch)
+            } else {
+                SolanaRpcClient().oldestSignatureTime(mint)
+            }
+            if (chainLaunch.blockTimeSec != null && vitals.launchDate != null) {
+                val chainDate = java.time.Instant.ofEpochSecond(chainLaunch.blockTimeSec)
+                    .atZone(java.time.ZoneOffset.UTC).toLocalDate().toString()
+                if (chainDate != vitals.launchDate) {
+                    failures += "$label launch date ${vitals.launchDate} != chain $chainDate"
+                }
+            } else if (vitals.checks.any { it.field == "age hours" && it.status == "confirmed" } && chainLaunch.blockTimeSec == null) {
+                failures += "$label age marked confirmed but chain launch lookup failed: ${chainLaunch.error}"
             }
             if (label == "USDC") {
                 if (vitals.freezeAuthority != "yes") {
@@ -157,7 +173,15 @@ class LiveMultiCaTest {
             "top10=${vitals.top10Pct}",
             vital("mint authority", vitals.mintAuthority),
             vital("freeze authority", vitals.freezeAuthority),
-            "supply=${vitals.supply}",
+            vital("supply", vitals.supply),
+            "launch=${vitals.launchDate} sig=${vitals.launchSignature}",
+            vital("fdv", vitals.fdvUsd),
+            vital("market cap", vitals.marketCapUsd),
+            vital("main pool", vitals.mainPoolLiquidityUsd),
+            "mainPoolDex=${vitals.mainPoolDex} addr=${vitals.mainPoolAddress}",
+            vital("lp lock", vitals.lpStatus),
+            vital("volume", vitals.volumeH24Usd),
+            vital("top10", vitals.top10Pct),
             "verdict=${scan.gate} ${scan.pandoraVerdict} ${scan.headline}",
             "flags=${scan.flags.joinToString { it.code }}",
             "dexScreenerLiquidity=$dexLiq confirmedLiquidityMatch=$match",

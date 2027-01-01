@@ -2,14 +2,21 @@ package com.squeezecoin.pandorashield.engine
 
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+import kotlin.math.max
 
 class CompositeVitalsClient(
     private val gecko: GeckoTerminalClient = GeckoTerminalClient(),
     private val dex: DexScreenerClient = DexScreenerClient(),
     private val rpc: SolanaRpcClient = SolanaRpcClient(),
     private val rug: RugCheckClient = RugCheckClient(),
+    private val jupiter: JupiterPriceClient = JupiterPriceClient(),
     private val cache: VitalsCache = VitalsCache(null),
     private val chain: PoolChainVerifier = PoolChainVerifier(rpc),
+    private val lp: LpLockChecker = LpLockChecker(rpc),
 ) : TokenVitalsClient {
     override val name = "free-composite"
     override val paid = false
@@ -18,51 +25,161 @@ class CompositeVitalsClient(
         val geckoD = async { gecko.fetch(mint) }
         val dexD = async { dex.fetch(mint) }
         val mintD = async { rpc.mintAccount(mint) }
-        val supplyD = async { rpc.supply(mint) }
+        val supplyD = async { rpc.supplyDetail(mint) }
         val rugD = async { rug.fetch(mint) }
+        val jupD = async { jupiter.priceUsd(mint) }
+        val launchD = async { launchTime(mint) }
+        val holdersChainD = async { rpc.holderCountOnChain(mint) }
 
         val g = geckoD.await()
         val d = dexD.await()
         val m = mintD.await()
         val supply = supplyD.await()
         val r = rugD.await()
-        val largest = rpc.largestAccounts(mint, supply.first ?: m.supply)
+        val jupPrice = jupD.await()
+        val launch = launchD.await()
+        val chainHolders = holdersChainD.await()
+        val largest = rpc.largestAccounts(mint, supply.rawAmount ?: m.supply)
 
         val sources = mutableListOf<SourceStatus>()
         sources += SourceStatus("GeckoTerminal", g.ok, g.error ?: "ok")
         sources += SourceStatus("DexScreener", d.ok, d.error ?: "ok")
+        sources += SourceStatus("Jupiter", jupPrice != null, if (jupPrice != null) "ok" else "Jupiter price unavailable")
         sources += SourceStatus("Solana RPC mint", m.ok, m.error ?: "ok")
-        sources += SourceStatus("Solana RPC supply", supply.first != null, supply.second ?: "ok")
+        sources += SourceStatus("Solana RPC supply", supply.uiAmount != null || supply.rawAmount != null, supply.error ?: "ok")
+        sources += SourceStatus("Solana RPC launch", launch.blockTimeSec != null, launch.error ?: "ok")
+        sources += SourceStatus("Solana RPC holders", chainHolders.count != null, chainHolders.error ?: "ok")
         sources += SourceStatus("Solana RPC largest accounts", largest.ok, largest.error ?: "ok")
         sources += SourceStatus("RugCheck holders", r.holders.ok, r.holders.error ?: r.error ?: "ok")
 
-        val top10 = largest.top10Pct ?: r.holders.top10Pct ?: g.top10Pct
-        val gaps = sources.filter { !it.ok }.map { "${it.name} failed: ${it.detail}" }
-        val tokenPrice = g.priceUsd ?: d.priceUsd
         val solPrice = solPriceUsd()
-        val verifiedGecko = if (g.ok) chain.verify(g.pools, mint, tokenPrice, solPrice) else emptyList()
-        val verifiedDex = if (d.ok) chain.verify(d.pools, mint, tokenPrice, solPrice) else emptyList()
-        if (tokenPrice != null) sources += SourceStatus("On-chain pool vaults", verifiedGecko.any { it.onChainUsd != null } || verifiedDex.any { it.onChainUsd != null }, if (solPrice == null) "SOL price unavailable" else "ok")
+        val feedPrice = g.priceUsd ?: d.priceUsd ?: jupPrice
+        val verifiedGecko = if (g.ok) chain.verify(g.pools, mint, feedPrice, solPrice) else emptyList()
+        val verifiedDex = if (d.ok) chain.verify(d.pools, mint, feedPrice, solPrice) else emptyList()
+        val verified = verifiedDex + verifiedGecko
+        if (feedPrice != null) {
+            sources += SourceStatus(
+                "On-chain pool vaults",
+                verified.any { it.onChainUsd != null },
+                if (solPrice == null) "SOL price unavailable" else "ok",
+            )
+        }
+
         val dexLiq = if (d.ok) LiquidityMath.fromDex(verifiedDex.ifEmpty { d.pools }) else null
         val geckoLiq = if (g.ok) LiquidityMath.fromGecko(verifiedGecko.ifEmpty { g.pools }) else null
-        val poolNotes = (verifiedGecko + verifiedDex).mapNotNull { p -> p.note?.let { "${p.name}: $it" } }.distinct()
-        val excluded = verifiedGecko.mapNotNull { p ->
-            when {
-                LiquidityMath.isBondingCurve(p.dex) -> ExcludedPool(p.name, "Bonding curve, not tradable liquidity", p.reserveUsd, p.onChainUsd, informational = false)
-                p.staleFeed -> ExcludedPool(p.name, "Stale feed value", p.reserveUsd, p.onChainUsd, informational = false)
-                p.dead -> ExcludedPool(p.name, "Dead pool", p.reserveUsd, p.onChainUsd, informational = true)
-                else -> null
+        val liq = LiquidityMath.choose(dexLiq, geckoLiq)
+        val mainPool = verified
+            .filter { it.onChainUsd != null && !it.staleFeed && !it.dead && !LiquidityMath.isBondingCurve(it.dex) }
+            .maxByOrNull { it.onChainUsd ?: 0.0 }
+        val onChainPrice = verified
+            .filter { it.onChainUsd != null && it.address != null }
+            .sortedByDescending { it.onChainUsd ?: 0.0 }
+            .take(6)
+            .mapNotNull { pool ->
+                val spot = rpc.concentratedSpotUsd(pool.address!!, mint, pool.quoteMint, solPrice)
+                    ?: poolPrice(pool, solPrice)
+                spot?.let { pool to it }
             }
+            .firstOrNull { (_, spot) ->
+                listOfNotNull(jupPrice, d.priceUsd, g.priceUsd).any { feed ->
+                    feed > 0 && kotlin.math.abs(spot - feed) / feed <= 0.08
+                }
+            }?.second
+            ?: mainPool?.let { pool ->
+                rpc.concentratedSpotUsd(pool.address ?: return@let null, mint, pool.quoteMint, solPrice)
+                    ?: poolPrice(pool, solPrice)
+            }
+        val priceCheck = confirmPrice(g.priceUsd, d.priceUsd, jupPrice, onChainPrice)
+        val price = priceCheck.first
+
+        val supplyUi = supply.uiAmount ?: supply.rawAmount?.toDoubleOrNull()?.let { raw ->
+            val decimals = supply.decimals ?: m.decimals
+            if (decimals != null) raw / Math.pow(10.0, decimals.toDouble()) else null
         }
-        val liqCheck = AccuracyGate.numeric("liquidity", "DexScreener", dexLiq?.tradableUsd, "GeckoTerminal", geckoLiq?.tradableUsd) { "$" + String.format(java.util.Locale.US, "%,.0f", it) }
-        val holderCheck = AccuracyGate.numeric(
-            "holders",
-            "GeckoTerminal",
-            g.holdersCount?.takeIf { it > 0 }?.toDouble(),
-            "RugCheck",
-            r.holderCount?.takeIf { it > 0 }?.toDouble(),
-        ) { String.format(java.util.Locale.US, "%,.0f", it) }
-        val supplyCheck = AccuracyGate.numeric("supply", "Solana RPC", (supply.first ?: m.supply)?.toDoubleOrNull(), "RugCheck", r.supply?.toDoubleOrNull()) { String.format(java.util.Locale.US, "%,.0f", it) }
+        val supplyCheck = if (supplyUi != null) {
+            supplyUi to VitalCheck("supply", "confirmed", trim(supplyUi), "Solana RPC", trim(supplyUi), note = "getTokenSupply on-chain.")
+        } else {
+            null to VitalCheck("supply", "missing", "unavailable", "Solana RPC", "unavailable", note = supply.error ?: "getTokenSupply failed.")
+        }
+
+        val launchSec = launch.blockTimeSec
+        val ageHours = launchSec?.let { (System.currentTimeMillis() / 1000.0 - it) / 3600.0 }
+        val launchDate = launchSec?.let { LAUNCH_FMT.format(Instant.ofEpochSecond(it)) }
+        val ageCheck = if (ageHours != null) {
+            val feedAge = d.firstPoolAgeHours ?: g.firstPoolAgeHours
+            ageHours to VitalCheck(
+                "age hours", "confirmed", trim(ageHours), "Genesis Block", launchDate ?: trim(ageHours),
+                if (feedAge != null) "pool feeds" else null,
+                feedAge?.let { trim(it) },
+                "Launch time is the mint's oldest signature blockTime.",
+            )
+        } else {
+            val feed = d.firstPoolAgeHours ?: g.firstPoolAgeHours
+            feed to VitalCheck(
+                "age hours",
+                "missing",
+                feed?.let { trim(it) } ?: "unavailable",
+                "Genesis Block",
+                "unavailable",
+                note = launch.error ?: "Mint genesis blockTime was not available from free RPC.",
+            )
+        }
+
+        val fdv = if (supplyUi != null && price != null) supplyUi * price else null
+        val fdvCheck = confirmedDerived("fdv", fdv, supplyCheck.second.status == "confirmed" && priceCheck.second.status == "confirmed", "RPC + Pool", "confirmed price")
+        val mcapCheck = confirmedDerived("market cap", fdv, fdvCheck.status == "confirmed", "RPC + Pool", "confirmed price")
+        val circulatingNote = if (fdv != null) "Circulating supply equals total on-chain supply; burned or locked amounts were not separately known." else null
+
+        val mainLiq = mainPool?.onChainUsd
+        val mainCheck = if (mainLiq != null) {
+            VitalCheck("main pool", "confirmed", trim(mainLiq), "RPC + Pool Reserves", trim(mainLiq), note = "Main pool vault balances valued on-chain.")
+        } else {
+            VitalCheck("main pool", "missing", "unavailable", "on-chain vaults", "unavailable", note = "Main pool vaults could not be read.")
+        }
+        val lpStatus = lp.check(mainPool?.address)
+        val lpCheck = VitalCheck(
+            "lp lock",
+            if (lpStatus.confirmed) "confirmed" else "missing",
+            lpStatus.status,
+            lpStatus.source,
+            lpStatus.status,
+            note = lpStatus.reason,
+        )
+
+        val liqCheck = AccuracyGate.numeric("liquidity", "DexScreener", dexLiq?.tradableUsd, "GeckoTerminal", geckoLiq?.tradableUsd) {
+            "$" + String.format(java.util.Locale.US, "%,.0f", it)
+        }
+        val onChainLiquidity = verified.any { it.onChainUsd != null }
+        val liquidityCheck = if (onChainLiquidity && liq.tradableUsd != null) {
+            VitalCheck("liquidity", "confirmed", "validated", "on-chain vaults", "validated", note = "Validated on-chain.")
+        } else {
+            liqCheck.second
+        }
+
+        val holderCheck = if (chainHolders.count != null && chainHolders.count > 0) {
+            chainHolders.count to VitalCheck(
+                "holders", "confirmed", chainHolders.count.toString(), "Solana RPC", chainHolders.count.toString(),
+                note = "Counted nonzero token accounts with getProgramAccounts.",
+            )
+        } else if (chainHolders.count == 0) {
+            val shown = listOfNotNull(g.holdersCount?.takeIf { it > 0 }, r.holderCount?.takeIf { it > 0 }).maxOrNull()
+            shown to VitalCheck(
+                "holders", "missing", shown?.toString() ?: "0", "Solana RPC", "0",
+                note = "On-chain scan returned 0 nonzero accounts, so the count is not treated as confirmed.",
+            )
+        } else {
+            val geckoH = g.holdersCount?.takeIf { it > 0 }
+            val rugH = r.holderCount?.takeIf { it > 0 }
+            val (shown, check) = AccuracyGate.numeric("holders", "GeckoTerminal", geckoH?.toDouble(), "RugCheck", rugH?.toDouble()) {
+                String.format(java.util.Locale.US, "%,.0f", it)
+            }
+            val why = chainHolders.error ?: "Free RPC did not return a holder count."
+            shown?.toInt() to check.copy(
+                status = if (check.status == "confirmed") "single" else check.status,
+                note = "$why GeckoTerminal=${geckoH ?: "unavailable"} RugCheck=${rugH ?: "unavailable"}.",
+            )
+        }
+
         val mintCheck = if (m.ok && m.mintAuthority != null) {
             m.mintAuthority to VitalCheck("mint authority", "confirmed", m.mintAuthority, "Solana RPC", m.mintAuthority, note = "Validated on-chain.")
         } else {
@@ -73,43 +190,50 @@ class CompositeVitalsClient(
         } else {
             AccuracyGate.authority("freeze authority", "Solana RPC", m.freezeAuthority, "RugCheck", r.freezeAuthority)
         }
-        val onChainLiquidity = verifiedGecko.any { it.onChainUsd != null } || verifiedDex.any { it.onChainUsd != null }
-        val priceCheck = AccuracyGate.numeric("price", "GeckoTerminal", g.priceUsd, "DexScreener", d.priceUsd)
-        val ageCheck = AccuracyGate.numeric("age hours", "GeckoTerminal", g.firstPoolAgeHours, "DexScreener", d.firstPoolAgeHours)
-        val liq = LiquidityMath.choose(dexLiq, geckoLiq)
-        val liquidityCheck = if (onChainLiquidity && liq.tradableUsd != null) {
-            VitalCheck("liquidity", "confirmed", "validated", "on-chain vaults", "validated", note = "Validated on-chain.")
+        val volumeCheck = AccuracyGate.numeric("volume", "GeckoTerminal", g.volumeH24Usd, "DexScreener", d.volumeH24Usd)
+        val top10Check = if (largest.ok && largest.top10Pct != null) {
+            VitalCheck("top10", "confirmed", trim(largest.top10Pct), "Solana RPC", trim(largest.top10Pct), note = "getTokenLargestAccounts.")
         } else {
-            liqCheck.second
+            VitalCheck("top10", "single", largest.top10Pct?.let { trim(it) } ?: "unavailable", "RugCheck", r.holders.top10Pct?.let { trim(it) } ?: "unavailable", note = largest.error ?: "Largest accounts unavailable.")
         }
-        val checks = listOf(liquidityCheck, holderCheck.second, supplyCheck.second, mintCheck.second, freezeCheck.second, priceCheck.second, ageCheck.second)
+
+        val checks = listOf(
+            liquidityCheck, mainCheck, holderCheck.second, supplyCheck.second, mintCheck.second, freezeCheck.second,
+            priceCheck.second, ageCheck.second, fdvCheck, mcapCheck, top10Check, volumeCheck.second, lpCheck,
+        )
+        val gaps = sources.filter { !it.ok }.map { "${it.name} failed: ${it.detail}" }
         val live = TokenVitals(
             mint = mint,
             name = g.name ?: d.name,
             symbol = g.symbol ?: d.symbol,
             imageUrl = g.imageUrl ?: d.imageUrl,
-            priceUsd = priceCheck.first ?: g.priceUsd ?: d.priceUsd,
-            fdvUsd = g.fdvUsd ?: d.fdvUsd,
-            marketCapUsd = g.marketCapUsd ?: d.marketCapUsd,
+            priceUsd = price,
+            fdvUsd = fdv,
+            marketCapUsd = fdv,
             liquidityUsd = liq.tradableUsd ?: liqCheck.first,
-            mainPoolLiquidityUsd = liq.mainPoolUsd,
+            mainPoolLiquidityUsd = mainLiq ?: liq.mainPoolUsd,
             bondingCurveUsd = liq.bondingCurveUsd ?: g.bondingCurveUsd,
             volumeH24Usd = g.volumeH24Usd ?: d.volumeH24Usd,
-            firstPoolAgeHours = ageCheck.first ?: g.firstPoolAgeHours ?: d.firstPoolAgeHours,
+            firstPoolAgeHours = ageCheck.first,
+            launchDate = launchDate,
+            launchSignature = launch.signature,
+            mainPoolDex = mainPool?.dex,
+            mainPoolAddress = mainPool?.address,
+            lpStatus = lpStatus.status,
+            circulatingNote = circulatingNote,
             poolCount = liq.activePools.takeIf { liq.totalPools > 0 },
             totalPoolCount = liq.totalPools.takeIf { it > 0 },
-            holdersCount = holderCheck.first?.toInt() ?: g.holdersCount ?: r.holderCount,
-            top10Pct = top10,
-            mintAuthority = mintCheck.first ?: m.mintAuthority ?: r.mintAuthority ?: g.mintAuthority,
-            freezeAuthority = freezeCheck.first ?: m.freezeAuthority ?: r.freezeAuthority ?: g.freezeAuthority,
-            supply = supplyCheck.first?.let { String.format(java.util.Locale.US, "%.0f", it) } ?: supply.first ?: m.supply ?: r.supply,
+            holdersCount = holderCheck.first ?: g.holdersCount?.takeIf { it > 0 } ?: r.holderCount?.takeIf { it > 0 },
+            top10Pct = largest.top10Pct ?: r.holders.top10Pct ?: g.top10Pct,
+            mintAuthority = mintCheck.first ?: m.mintAuthority ?: r.mintAuthority,
+            freezeAuthority = freezeCheck.first ?: m.freezeAuthority ?: r.freezeAuthority,
+            supply = supply.rawAmount ?: m.supply,
             isHoneypot = g.isHoneypot,
             developerHoldingPct = g.developerHoldingPct,
             source = name,
-            gaps = gaps + poolNotes.filter { it.contains("stale") || it.contains("dead") },
+            gaps = gaps,
             sources = sources,
             checks = checks,
-            excludedPools = excluded,
         )
         val usable = live.liquidityUsd != null || live.priceUsd != null || live.mintAuthority != null
         if (usable) {
@@ -120,14 +244,79 @@ class CompositeVitalsClient(
         val cached = cache.get(mint, maxAgeMs = Long.MAX_VALUE)
         if (cached != null) {
             ShieldLog.w("Live vitals failed for $mint; using cached result")
-            return@coroutineScope cached.copy(
-                fromCache = true,
-                gaps = gaps + "Live sources failed; showing last cached vitals.",
-                sources = sources,
-            )
+            return@coroutineScope cached.copy(fromCache = true, gaps = gaps + "Live sources failed; showing last cached vitals.", sources = sources)
         }
         ShieldLog.e("No vitals for $mint: ${gaps.joinToString()}")
         live
+    }
+
+    private suspend fun launchTime(mint: String): LaunchLookup {
+        LaunchCache.get(mint)?.let { return LaunchLookup(blockTimeSec = it) }
+        val found = rpc.oldestSignatureTime(mint)
+        found.blockTimeSec?.let { LaunchCache.put(mint, it) }
+        return found
+    }
+
+    private fun constantProduct(dex: String?): Boolean {
+        val d = dex.orEmpty().lowercase()
+        if (d.contains("whirl") || d.contains("clmm") || d.contains("dlmm") || d == "orca") return false
+        return d.contains("raydium") || d.contains("meteora") || d.contains("pump") || d.contains("orca")
+    }
+
+    private fun poolPrice(pool: PoolView, solPrice: Double?): Double? {
+        val tokenAmt = pool.onChainTokenAmount ?: return null
+        val quoteAmt = pool.onChainQuoteAmount ?: return null
+        if (tokenAmt <= 0.0 || quoteAmt <= 0.0) return null
+        val quoteUsd = when {
+            pool.quoteMint == LiquidityMath.USDC || pool.quoteMint == LiquidityMath.USDT -> 1.0
+            pool.quoteSymbol.equals("USDC", true) || pool.quoteSymbol.equals("USDT", true) -> 1.0
+            pool.quoteMint == LiquidityMath.SOL || pool.quoteSymbol.equals("SOL", true) || pool.quoteSymbol.equals("WSOL", true) -> solPrice
+            else -> null
+        } ?: return null
+        return (quoteAmt * quoteUsd) / tokenAmt
+    }
+
+    private fun confirmPrice(gecko: Double?, dex: Double?, jup: Double?, chain: Double?): Pair<Double?, VitalCheck> {
+        val samples = listOfNotNull(
+            chain?.let { "on-chain vaults" to it },
+            jup?.let { "Jupiter" to it },
+            dex?.let { "DexScreener" to it },
+            gecko?.let { "GeckoTerminal" to it },
+        )
+        if (samples.isEmpty()) {
+            return null to VitalCheck("price", "missing", "unavailable", "price feeds", "unavailable", note = "No price source returned a value.")
+        }
+        val preferred = chain ?: jup ?: dex ?: gecko
+        val agreeing = samples.filter { close(it.second, preferred!!) }
+        val confirmed = agreeing.size >= 2
+        val sources = agreeing.joinToString(" + ") { it.first }.ifBlank { samples.first().first }
+        return preferred to VitalCheck(
+            "price",
+            if (confirmed) "confirmed" else "single",
+            LiquidityMath.formatPrice(preferred!!),
+            if (chain != null && confirmed) "RPC + Pool Reserves" else sources,
+            LiquidityMath.formatPrice(preferred),
+            samples.filter { it.first !in agreeing.map { a -> a.first } }.joinToString { "${it.first}=${LiquidityMath.formatPrice(it.second)}" }.ifBlank { null },
+            note = if (confirmed) "At least two independent price sources agree." else "Only one price source, or sources disagree.",
+        )
+    }
+
+    private fun confirmedDerived(field: String, value: Double?, confirmed: Boolean, sourceA: String, sourceB: String): VitalCheck {
+        if (value == null) return VitalCheck(field, "missing", "unavailable", sourceA, "unavailable", sourceB, "unavailable", "Need confirmed supply and price.")
+        return VitalCheck(
+            field,
+            if (confirmed) "confirmed" else "single",
+            trim(value),
+            sourceA,
+            trim(value),
+            sourceB,
+            note = if (confirmed) "Computed from confirmed on-chain supply and confirmed price." else "Supply or price is not confirmed.",
+        )
+    }
+
+    private fun close(a: Double, b: Double): Boolean {
+        val denom = max(abs(a), abs(b)).coerceAtLeast(1e-12)
+        return abs(a - b) / denom <= PRICE_TOLERANCE
     }
 
     private suspend fun solPriceUsd(): Double? {
@@ -141,5 +330,12 @@ class CompositeVitalsClient(
             }
         }
         return null
+    }
+
+    private fun trim(v: Double) = String.format(java.util.Locale.US, "%,.4f", v)
+
+    companion object {
+        const val PRICE_TOLERANCE = 0.05
+        private val LAUNCH_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC)
     }
 }
