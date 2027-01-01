@@ -68,7 +68,7 @@ class ScamCallScreeningService : CallScreeningService() {
         val contactMatch = ContactResolver.resolve(number, number, ContactNameCache.snapshot())
         val contactName = contactMatch.displayName
             ?: loadContacts().firstOrNull { CallRules.numbersMatch(number ?: "", it.second) }?.first
-        val matchReason = if (contactName != null) ContactResolver.BY_NUMBER else ContactResolver.NONE
+        val matchReason = if (contactName != null) "Contact number match" else "No contact match"
         val gate = if (decision.gate != GateVerdict.BLOCK && contactName != null) GateVerdict.PASS else decision.gate
         val result = ScanResult(
             kind = ScanKind.CALL,

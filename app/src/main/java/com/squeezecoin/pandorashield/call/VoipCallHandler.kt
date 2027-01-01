@@ -9,23 +9,36 @@ import com.squeezecoin.pandorashield.engine.ScanKind
 import com.squeezecoin.pandorashield.engine.ScanResult
 import com.squeezecoin.pandorashield.engine.VerdictMapper
 import com.squeezecoin.pandorashield.notify.AlertPoster
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 
 object VoipCallHandler {
+    private val locks = ConcurrentHashMap<String, Mutex>()
+
     suspend fun handle(context: Context, key: String, notice: VoipCallNotice) {
         if (VoipCallParser.isSystemDialer(notice.packageName)) return
         if (CallStatusFilter.isStatusCallRow(notice.caller) || CallStatusFilter.isStatusText(notice.caller)) return
+        if (VoipCallParser.isChatSummaryText(notice.caller)) return
         VoipRingMonitor.noteParsedCall()
-        try {
-            decideAndAlert(context, key, notice)
-        } catch (error: Exception) {
-            android.util.Log.i(
-                "PandoraVoip",
-                "decision pkg=${notice.packageName} callerType=unknown caller=${notice.caller} decision=Not trusted match=${ContactResolver.NONE}",
-            )
-            com.squeezecoin.pandorashield.engine.ShieldLog.e("VoIP call handling failed", error)
-            val session = VoipRingSession.open(notice.packageName, key, notice.caller, notice.missed)
-            AlertPoster.postVoipWarning(context, notice.app, notice.caller.ifBlank { VoipCallParser.UNKNOWN_CALLER }, null, session.alertId)
+        val mutex = locks.getOrPut(notice.packageName) { Mutex() }
+        mutex.withLock {
+            try {
+                decideAndAlert(context, key, notice)
+            } catch (error: Exception) {
+                fail(context, key, notice, error)
+            }
         }
+    }
+
+    private fun fail(context: Context, key: String, notice: VoipCallNotice, error: Exception) {
+        android.util.Log.i(
+            "PandoraVoip",
+            "decision pkg=${notice.packageName} callerType=unknown caller=${notice.caller} decision=Not trusted match=${ContactResolver.NONE}",
+        )
+        com.squeezecoin.pandorashield.engine.ShieldLog.e("VoIP call handling failed", error)
+        val session = VoipRingSession.open(notice.packageName, key, notice.caller, notice.missed)
+        AlertPoster.postVoipWarning(context, notice.app, notice.caller.ifBlank { VoipCallParser.UNKNOWN_CALLER }, null, session.alertId)
     }
 
     fun endRing(context: Context, packageName: String, key: String?) {
@@ -45,20 +58,25 @@ object VoipCallHandler {
         val cleaned = VoipCallParser.usableCaller(raw.caller, appLabel)
             ?: raw.caller.takeUnless { VoipCallParser.weakCaller(it, appLabel) }
             ?: VoipCallParser.UNKNOWN_CALLER
-        val notice = raw.copy(caller = cleaned)
-        if (CallStatusFilter.isStatusCallRow(notice.caller)) return
-        val live = VoipRingSession.current(notice.packageName)
-        if (live != null && (live.key != key || live.missed)) {
-            endRing(context, notice.packageName, live.key)
+        var notice = raw.copy(caller = cleaned)
+        if (CallStatusFilter.isStatusCallRow(notice.caller) || VoipCallParser.isChatSummaryText(notice.caller)) return
+        val before = VoipRingSession.current(notice.packageName)
+        val accepted = VoipRingSession.accept(notice.packageName, key, notice.caller, notice.missed)
+        val session = accepted.state
+        if (accepted.created && before != null && before.alertId != session.alertId) {
+            AlertPoster.cancel(context, before.alertId)
         }
-        val ended = VoipRingSession.ended(notice.packageName)
-        if (notice.missed && live == null && ended != null && ended.key == key) {
-            android.util.Log.i("PandoraVoip", "missed already closed pkg=${notice.packageName} key=$key")
+        if (notice.missed && VoipCallParser.weakCaller(notice.caller, notice.app) &&
+            !VoipCallParser.weakCaller(session.caller, notice.app)
+        ) {
+            notice = notice.copy(caller = session.caller)
+        }
+        val existing = if (accepted.created) null else session
+        val better = existing == null || VoipRingSession.betterName(existing.caller, notice.caller, notice.packageName)
+        if (existing != null && existing.receiptId != null && existing.missed && notice.missed && !better) {
+            android.util.Log.i("PandoraVoip", "missed session pkg=${notice.packageName} keep alert=${existing.alertId} caller=${existing.caller}")
             return
         }
-        val existing = VoipRingSession.current(notice.packageName)?.takeIf { it.key == key && !it.missed }
-        val session = existing ?: VoipRingSession.open(notice.packageName, key, notice.caller, notice.missed)
-        val better = existing == null || VoipRingSession.betterName(existing.caller, notice.caller, notice.packageName)
         if (existing != null && !better && existing.receiptId != null && existing.missed == notice.missed && existing.key == key) {
             android.util.Log.i("PandoraVoip", "ring session pkg=${notice.packageName} keep caller=${existing.caller}")
             return
@@ -109,17 +127,20 @@ object VoipCallHandler {
             friend.trusted -> com.squeezecoin.pandorashield.engine.GateVerdict.PASS
             else -> com.squeezecoin.pandorashield.engine.GateVerdict.HOLD
         }
-        val matchReason = when {
-            friend.reason == ContactResolver.BY_NAME ->
-                "Matched by display name only. VoIP apps do not expose verified numbers to notification listeners."
-            else -> friend.reason
+        val matchReason = com.squeezecoin.pandorashield.data.HomeStats.matchSource(friend.reason)
+        val nameCaveat = if (matchReason == "Contact name match") {
+            " Matched by display name only. VoIP apps do not expose verified numbers to notification listeners."
+        } else {
+            ""
         }
         val reason = buildString {
             append("${notice.app} call from ${notice.caller}")
             notice.number?.let { append(" ($it)") }
             append(". ")
             append(matchReason)
-            append(". ")
+            append(".")
+            append(nameCaveat)
+            append(" ")
             append(decision.reason)
             append(" Pandora cannot block ${notice.app} calls. ")
             append(CallRules.OTP_WARNING)
@@ -128,12 +149,14 @@ object VoipCallHandler {
             kind = ScanKind.CALL,
             subject = subject,
             gate = gate,
-            headline = if (notice.packageName == "com.discord" && friend.trusted) {
-                "Trusted · Discord friend · $alertName"
-            } else if (gate.name == "PASS") {
-                "VoIP call noted"
-            } else {
-                "VoIP call warning"
+            headline = when {
+                notice.missed && notice.packageName == "com.discord" && friend.trusted ->
+                    "Trusted · Discord friend · $alertName"
+                notice.missed -> CallAlert.missedLabel(notice.app, alertName)
+                notice.packageName == "com.discord" && friend.trusted ->
+                    "Trusted · Discord friend · $alertName"
+                gate.name == "PASS" -> "VoIP call noted"
+                else -> "VoIP call warning"
             },
             pandoraVerdict = VerdictMapper.pandoraFromGate(gate),
             reason = reason,
@@ -157,7 +180,6 @@ object VoipCallHandler {
             null
         }
         VoipRingSession.update(session, alertName, receipt?.receiptId, notice.missed)
-        if (notice.missed) VoipRingSession.close(notice.packageName)
         val decisionLabel = if (inContacts && gate.name != "BLOCK") "Trusted" else "Not trusted"
         android.util.Log.i(
             "PandoraVoip",

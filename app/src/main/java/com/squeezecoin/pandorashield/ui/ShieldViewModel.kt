@@ -63,6 +63,7 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
     fun setFreeVitals(on: Boolean) = viewModelScope.launch { repo.settings.setFreeVitals(on) }
     fun setPaidCg(on: Boolean) = viewModelScope.launch { repo.settings.setPaidCg(on) }
     fun setPaidMcp(on: Boolean) = viewModelScope.launch { repo.settings.setPaidMcp(on) }
+    fun setSafeBrowsingKey(value: String) = viewModelScope.launch { repo.settings.setSafeBrowsingKey(value) }
 
     fun scan(text: String, kind: ScanKind = ScanKind.MANUAL) = viewModelScope.launch {
         if (text.isBlank()) return@launch

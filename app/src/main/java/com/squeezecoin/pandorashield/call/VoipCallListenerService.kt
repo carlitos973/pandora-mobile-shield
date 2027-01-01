@@ -36,7 +36,7 @@ class VoipCallListenerService : NotificationListenerService() {
         } else {
             return
         }
-        PandoraApp.instance.appScope.launch {
+        PandoraApp.instance.appScope.launch(VoipCallSerial.dispatcher) {
             try {
                 VoipCallHandler.handle(this@VoipCallListenerService, sbn.key ?: sbn.id.toString(), notice)
             } catch (error: Exception) {

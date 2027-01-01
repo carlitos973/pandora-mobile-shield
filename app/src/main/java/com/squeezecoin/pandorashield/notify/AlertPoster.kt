@@ -22,6 +22,18 @@ object AlertPoster {
         post(context, title, body, result.gate, receiptId, headsUp = true, bigText = true)
     }
 
+    fun postLinkAlert(context: Context, app: String, sender: String, link: String, verdict: String, reason: String, receiptId: String) {
+        post(
+            context,
+            "$verdict · $app",
+            "$sender · $link\n$reason",
+            if (verdict == "Block") GateVerdict.BLOCK else GateVerdict.HOLD,
+            receiptId,
+            headsUp = true,
+            bigText = true,
+        )
+    }
+
     fun postVoipWarning(
         context: Context,
         app: String,
@@ -55,7 +67,7 @@ object AlertPoster {
         post(
             context,
             CallAlert.voipTitle(missed = true, inContacts = false, app = app),
-            CallAlert.scopedBody("VOIP-NOTIFY · WARN ONLY", null, app, caller, missed = true, friend = false),
+            "VOIP-NOTIFY · WARN ONLY · ${CallAlert.missedLabel(app, caller)}",
             GateVerdict.BLOCK,
             receiptId,
             headsUp = true,

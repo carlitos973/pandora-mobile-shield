@@ -4,31 +4,125 @@ package com.squeezecoin.pandorashield.engine
  * Pulls URLs, hostnames, Solana addresses and EVM addresses out of free text
  * (SMS, Telegram, X, WhatsApp, Signal, SimpleX, clipboard, share intents).
  */
+data class RevealedText(
+    val text: String,
+    val obfuscated: Boolean,
+    val lookalike: Boolean,
+)
+
+data class FoundLink(
+    val url: String,
+    val host: String,
+    val raw: String,
+    val http: Boolean,
+    val obfuscated: Boolean,
+    val lookalike: Boolean,
+    val punycode: Boolean,
+    val shortener: Boolean,
+    val ip: Boolean,
+)
+
 object Extractor {
     private val URL_RE = Regex(
-        """(?i)\b((?:https?://|www\.)[^\s<>"'\\]+|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,24})(?:/[^\s<>"'\\]*)?)""",
+        """(?i)\b((?:https?://|www\.)[^\s<>"'\\]+|(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:/[^\s<>"'\\]*)?|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,24}|xn--[a-z0-9-]{2,59})(?:/[^\s<>"'\\]*)?)""",
+    )
+    private val SHORTENERS = setOf(
+        "bit.ly", "t.co", "t.me", "telegram.me", "tinyurl.com", "goo.gl", "ow.ly", "is.gd", "buff.ly", "cutt.ly",
+        "rebrand.ly", "shorturl.at", "rb.gy", "t.ly", "v.gd", "tiny.cc", "lnkd.in", "s.id", "trib.al",
+    )
+    private val ZERO_WIDTH = Regex("[\\u200B\\u200C\\u200D\\u2060\\uFEFF\\u00AD]")
+    private val LOOKALIKE = mapOf(
+        'а' to 'a', 'е' to 'e', 'о' to 'o', 'р' to 'p', 'с' to 'c', 'у' to 'y', 'х' to 'x',
+        'А' to 'A', 'Е' to 'E', 'О' to 'O', 'Р' to 'P', 'С' to 'C', 'У' to 'Y', 'Х' to 'X',
+        'і' to 'i', 'ї' to 'i', 'ј' to 'j', 'ѕ' to 's', 'һ' to 'h', 'ԁ' to 'd', 'ɡ' to 'g',
+        'ο' to 'o', 'α' to 'a', 'ν' to 'v', 'ρ' to 'p', 'τ' to 't', 'υ' to 'u', 'χ' to 'x',
     )
     private val SOLANA_RE = Regex("""\b[1-9A-HJ-NP-Za-km-z]{32,44}\b""")
     private val EVM_RE = Regex("""\b0x[a-fA-F0-9]{40}\b""")
     private val TRAILING = charArrayOf('.', ',', ';', ':', ')', ']', '}', '!', '?', '"', '\'')
 
+    fun reveal(text: String): RevealedText {
+        var obfuscated = false
+        var lookalike = false
+        var s = text
+        val stripped = ZERO_WIDTH.replace(s, "")
+        if (stripped != s) {
+            obfuscated = true
+            s = stripped
+        }
+        val mapped = buildString(s.length) {
+            s.forEach { ch ->
+                val repl = LOOKALIKE[ch]
+                if (repl != null) {
+                    lookalike = true
+                    append(repl)
+                } else append(ch)
+            }
+        }
+        s = mapped
+        val beforeScheme = s
+        s = s.replace(Regex("(?i)hxxps://"), "https://").replace(Regex("(?i)hxxp://"), "http://")
+        s = s.replace(Regex("(?i)hxxps\\[://]"), "https://").replace(Regex("(?i)hxxp\\[://]"), "http://")
+        if (s != beforeScheme) obfuscated = true
+        val dotted = s
+            .replace(Regex("""(?i)\s*\[\.]\s*"""), ".")
+            .replace(Regex("""(?i)\s*\(\.\)\s*"""), ".")
+            .replace(Regex("""(?i)\s*\[dot]\s*"""), ".")
+            .replace(Regex("""(?i)\s*\(dot\)\s*"""), ".")
+            .replace(Regex("""(?i)\bdot\b"""), ".")
+            .replace(Regex("""\s+\.\s+"""), ".")
+        if (dotted != s) obfuscated = true
+        s = dotted.replace(Regex("""\.{2,}"""), ".")
+        return RevealedText(s, obfuscated, lookalike)
+    }
+
+    fun links(text: String?): List<FoundLink> {
+        if (text.isNullOrBlank()) return emptyList()
+        val revealed = reveal(text)
+        val out = LinkedHashMap<String, FoundLink>()
+        URL_RE.findAll(revealed.text).forEach { m ->
+            val raw = m.value
+            if (insideEmail(revealed.text, m.range.first, m.range.last)) return@forEach
+            val cleaned = trimUrl(raw)
+            val host = hostOf(cleaned) ?: return@forEach
+            if (!PublicSuffix.registrable(host)) return@forEach
+            if (looksLikeVersionOrNumber(host)) return@forEach
+            val http = raw.startsWith("http://", true) || cleaned.startsWith("http://", true)
+            val normalized = normalizeLink(cleaned, host)
+            val puny = host.contains("xn--")
+            out.putIfAbsent(
+                normalized,
+                FoundLink(
+                    url = normalized,
+                    host = host,
+                    raw = raw,
+                    http = http,
+                    obfuscated = revealed.obfuscated,
+                    lookalike = revealed.lookalike,
+                    punycode = puny,
+                    shortener = SHORTENERS.any { host == it || host.endsWith(".$it") },
+                    ip = PublicSuffix.isIp(host),
+                ),
+            )
+        }
+        return out.values.toList()
+    }
+
     fun extract(text: String?): List<ExtractedItem> {
         if (text.isNullOrBlank()) return emptyList()
         val out = LinkedHashMap<String, ExtractedItem>()
-        URL_RE.findAll(text).forEach { m ->
-            val cleaned = trimUrl(m.value)
-            val host = hostOf(cleaned) ?: return@forEach
-            if (looksLikeVersionOrNumber(host)) return@forEach
-            out.putIfAbsent("url:$cleaned", ExtractedItem(ItemKind.URL, cleaned, m.value))
-            out.putIfAbsent("dom:$host", ExtractedItem(ItemKind.DOMAIN, host, cleaned))
+        links(text).forEach { link ->
+            out.putIfAbsent("url:${link.url}", ExtractedItem(ItemKind.URL, link.url, link.raw))
+            out.putIfAbsent("dom:${link.host}", ExtractedItem(ItemKind.DOMAIN, link.host, link.url))
         }
-        SOLANA_RE.findAll(text).forEach { m ->
+        val revealed = reveal(text).text
+        SOLANA_RE.findAll(revealed).forEach { m ->
             val v = m.value
             if (isSolanaAddress(v) && !looksLikeEnglishWord(v)) {
                 out.putIfAbsent("sol:$v", ExtractedItem(ItemKind.SOLANA_ADDRESS, v))
             }
         }
-        EVM_RE.findAll(text).forEach { m ->
+        EVM_RE.findAll(revealed).forEach { m ->
             out.putIfAbsent("evm:${m.value.lowercase()}", ExtractedItem(ItemKind.EVM_ADDRESS, m.value))
         }
         return out.values.toList()
@@ -72,11 +166,37 @@ object Extractor {
         return h
     }
 
+    fun insideEmail(text: String, start: Int, end: Int): Boolean {
+        if (start > 0 && (text[start - 1] == '@' || text[start - 1].isLetterOrDigit() || text[start - 1] == '.' || text[start - 1] == '_' || text[start - 1] == '%' || text[start - 1] == '+' || text[start - 1] == '-')) {
+            val left = text.substring(0, start)
+            val tokenStart = left.indexOfLast { it.isWhitespace() } + 1
+            val token = text.substring(tokenStart, (end + 1).coerceAtMost(text.length))
+            if (token.contains('@')) return true
+        }
+        val right = text.getOrNull(end + 1)
+        if (right == '@') return true
+        return false
+    }
+
     private fun trimUrl(raw: String): String {
         var s = raw.trim()
         while (s.isNotEmpty() && s.last() in TRAILING) s = s.dropLast(1)
         if (s.startsWith("www.", ignoreCase = true)) s = "https://$s"
         return s
+    }
+
+    fun normalizeLink(cleaned: String, host: String): String {
+        var s = cleaned.trim()
+        val lower = s.lowercase()
+        val path = when {
+            lower.startsWith("https://") -> s.substring(8)
+            lower.startsWith("http://") -> s.substring(7)
+            else -> s
+        }
+        val slash = path.indexOf('/')
+        val rest = if (slash >= 0) path.substring(slash) else ""
+        val scheme = if (lower.startsWith("http://")) "http" else "https"
+        return "$scheme://${host.lowercase()}$rest".trimEnd('/')
     }
 
     private fun looksLikeVersionOrNumber(host: String): Boolean {

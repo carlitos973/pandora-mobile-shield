@@ -9,11 +9,11 @@ class HomeStatsTest {
         val rows = listOf(
             receipt("n1", "NOTIFY_ALL", "LINK", "PASS", "com.whatsapp", "Notification logged", "Logged notification from com.whatsapp. No link or contract address was present.", 10),
             receipt("n2", "NOTIFY_ALL", "LINK", "PASS", "com.whatsapp", "Notification logged", "Logged notification from com.whatsapp. No link or contract address was present.", 20),
-            receipt("l1", "NOTIFY_ALL", "LINK", "HOLD", "evil.example", "Watch this link", "Suspicious host", 30, "org.telegram.messenger"),
-            receipt("l2", "NOTIFY_ALL", "LINK", "BLOCK", "https://phish.test/login", "Blocked link", "Blocked domain", 40, "com.google.android.apps.messaging"),
+            receipt("l1", "NOTIFY_LINK", "LINK", "HOLD", "evil.example", "Watch this link", "Suspicious host", 30, "org.telegram.messenger"),
+            receipt("l2", "NOTIFY_LINK", "LINK", "BLOCK", "https://phish.test/login", "Blocked link", "Blocked domain", 40, "com.google.android.apps.messaging"),
         )
         val counts = HomeStats.counts(rows)
-        assertThat(counts.notificationsScanned).isEqualTo(4)
+        assertThat(counts.notificationsScanned).isEqualTo(2)
         assertThat(counts.linksScanned).isEqualTo(2)
         assertThat(HomeStats.rows(HomeStatKind.LINKS, rows).map { it.receiptId }).containsExactly("l2", "l1").inOrder()
         assertThat(HomeStats.rows(HomeStatKind.NOTIFICATIONS, rows)).hasSize(counts.notificationsScanned.toInt())
@@ -32,7 +32,7 @@ class HomeStatsTest {
             receipt("c3", "VOIP_CALL", "CALL", "PASS", "Carlos Rivera", "VoIP call noted", "Matched by display name only.", 5),
             receipt("a1", "CA", "CA", "PASS", "AmSLebuF5rPu1GeWswy9TV5baQtQzKVsGGrK5raEbunt", "Checked", "Mint checked", 6),
             receipt("n1", "NOTIFY_ALL", "LINK", "PASS", "chat.simplex.app", "Notification logged", "Logged notification from chat.simplex.app. No link or contract address was present.", 7),
-            receipt("l1", "NOTIFY_ALL", "LINK", "PASS", "squeezecoin.com", "Link", "No scam rule", 8, "chat.simplex.app"),
+            receipt("l1", "NOTIFY_LINK", "LINK", "PASS", "squeezecoin.com", "Link", "No scam rule", 8, "chat.simplex.app"),
         )
         val counts = HomeStats.counts(rows)
         assertThat(counts.domainsBlocked).isEqualTo(HomeStats.rows(HomeStatKind.DOMAINS, rows).size.toLong())

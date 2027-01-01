@@ -21,6 +21,11 @@ object CallAlert {
         else -> NOT_TRUSTED
     }
 
+    fun missedLabel(app: String, caller: String): String {
+        val name = caller.trim().ifEmpty { "Unknown caller" }
+        return "${app.trim().ifEmpty { "App" }} missed call · $name"
+    }
+
     fun voipBody(app: String, caller: String): String {
         val trimmed = caller.trim()
         val who = if (trimmed.isEmpty() || trimmed.equals("unknown", true)) "Unknown caller" else trimmed

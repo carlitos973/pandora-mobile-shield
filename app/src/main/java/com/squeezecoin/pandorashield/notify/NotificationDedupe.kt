@@ -8,4 +8,7 @@ object NotificationDedupe {
 
     fun key(packageName: String, tag: String?, id: Int, textHash: String): String =
         listOf(packageName, tag.orEmpty(), id.toString(), textHash).joinToString("|")
+
+    fun linkKey(packageName: String, tag: String?, id: Int, url: String): String =
+        listOf(packageName, tag.orEmpty(), id.toString(), url.lowercase()).joinToString("|")
 }

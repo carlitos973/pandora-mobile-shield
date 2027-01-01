@@ -15,6 +15,7 @@ import com.squeezecoin.pandorashield.engine.ScanKind
 import com.squeezecoin.pandorashield.engine.ScanResult
 import com.squeezecoin.pandorashield.engine.TokenVitalsClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -103,12 +104,132 @@ class ShieldRepository(private val context: Context) {
         withContext(Dispatchers.IO) {
             val eng = if (localOnly) localEngine() else engine()
             val scanned = eng.scanText(text, kind)
-            val stored = store(scanned, eng, sourceKind, dedupeKey, packageName)
+            val links = com.squeezecoin.pandorashield.engine.Extractor.links(text)
+            val verified = if (links.isNotEmpty() && kind != ScanKind.CA) {
+                val report = verifySite(links.first().url)
+                siteScanResult(report, links.first(), null)
+            } else scanned
+            val stored = store(verified, eng, sourceKind, dedupeKey, packageName)
             bump(kind)
-            scanned.copy(receiptId = stored.receiptId, receiptHash = stored.hash, receiptJson = stored.json) to stored
+            verified.copy(receiptId = stored.receiptId, receiptHash = stored.hash, receiptJson = stored.json) to stored
         }
 
     suspend fun receiptsSeen(dedupeKey: String): Boolean = db.receipts().byDedupe(dedupeKey) != null
+
+    suspend fun storeLinkScan(
+        result: ScanResult,
+        dedupeKey: String,
+        packageName: String,
+    ): ReceiptEntity = withContext(Dispatchers.IO) {
+        val eng = localEngine()
+        val stored = store(result, eng, "NOTIFY_LINK", dedupeKey, packageName)
+        bump(ScanKind.LINK)
+        stored
+    }
+
+    private val siteEngine = com.squeezecoin.pandorashield.engine.SiteVerdictEngine(
+        lookup = com.squeezecoin.pandorashield.engine.LiveSiteLookup(context.filesDir),
+        safeBrowsingKey = { kotlinx.coroutines.runBlocking { settings.current().safeBrowsingKey } },
+    )
+
+    suspend fun verifySite(url: String): com.squeezecoin.pandorashield.engine.SiteReport = siteEngine.verify(url)
+
+    fun cachedSite(host: String): com.squeezecoin.pandorashield.engine.SiteReport? = siteEngine.cached(host)
+
+    fun verifySiteLater(url: String, onDone: suspend (com.squeezecoin.pandorashield.engine.SiteReport) -> Unit) {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            val report = try {
+                verifySite(url)
+            } catch (error: Exception) {
+                android.util.Log.i("PandoraLink", "verify failed url=$url ${error.message}")
+                com.squeezecoin.pandorashield.engine.SiteReport(
+                    url, url, url, com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED,
+                    listOf(com.squeezecoin.pandorashield.engine.SiteCheck("lookup", false, "Not verified yet")),
+                    listOf(url),
+                )
+            }
+            onDone(report)
+            if (report.label == com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED) {
+                kotlinx.coroutines.delay(30_000)
+                val retry = runCatching { verifySite(url) }.getOrNull() ?: return@launch
+                onDone(retry)
+            }
+        }
+    }
+
+    suspend fun replaceLinkScan(receiptId: String, result: ScanResult, packageName: String) = withContext(Dispatchers.IO) {
+        val existing = db.receipts().byId(receiptId) ?: return@withContext
+        val eng = localEngine()
+        val (json, _) = eng.receiptFor(result)
+        json.put("source_kind", "NOTIFY_LINK")
+        json.put("package_name", packageName)
+        val hash = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceipt(json)
+        db.receipts().insert(
+            existing.copy(
+                hash = hash,
+                gate = result.gate.name,
+                pandoraVerdict = result.pandoraVerdict,
+                subject = result.subject,
+                reason = result.reason,
+                headline = result.headline,
+                json = json.toString(),
+                flagged = result.gate.name != "PASS",
+            ),
+        )
+    }
+
+    fun verifySiteAsync(host: String) {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                val report = verifySite("https://$host")
+                android.util.Log.i("PandoraLink", "dns verdict host=$host verdict=${report.headline()}")
+            } catch (error: Exception) {
+                android.util.Log.i("PandoraLink", "dns verify failed host=$host ${error.message}")
+            }
+        }
+    }
+
+    fun siteScanResult(
+        report: com.squeezecoin.pandorashield.engine.SiteReport,
+        link: com.squeezecoin.pandorashield.engine.FoundLink,
+        sender: String?,
+    ): com.squeezecoin.pandorashield.engine.ScanResult {
+        val base = com.squeezecoin.pandorashield.engine.ScanResult(
+            kind = ScanKind.LINK,
+            subject = report.finalUrl,
+            gate = report.gate(),
+            headline = report.headline(),
+            pandoraVerdict = com.squeezecoin.pandorashield.engine.VerdictMapper.pandoraFromGate(report.gate()),
+            reason = report.receiptText(),
+            nextStep = if (report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT) "No action." else "Do not open this link until you trust the site.",
+            flags = emptyList(),
+        )
+        val applied = com.squeezecoin.pandorashield.engine.LinkRisk.apply(base, link, sender)
+        val gate = when {
+            report.label == com.squeezecoin.pandorashield.engine.SiteLabel.SCAM_BLOCKED -> report.gate()
+            report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT &&
+                applied.gate != com.squeezecoin.pandorashield.engine.GateVerdict.PASS ->
+                com.squeezecoin.pandorashield.engine.GateVerdict.HOLD
+            else -> report.gate()
+        }
+        return applied.copy(
+            gate = gate,
+            headline = if (gate == com.squeezecoin.pandorashield.engine.GateVerdict.HOLD && report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT) "Suspicious" else report.headline(),
+            subject = link.url,
+        )
+    }
+
+    suspend fun storeNotificationScan(
+        packageName: String,
+        postTime: Long,
+        title: String?,
+        text: String,
+        links: List<String>,
+        verdict: String,
+        dedupeKey: String,
+    ) {
+        storeNotificationLog(packageName, postTime, null, dedupeKey, dedupeKey, title, text, links, verdict)
+    }
 
     suspend fun storeNotificationLog(
         packageName: String,
@@ -118,15 +239,17 @@ class ShieldRepository(private val context: Context) {
         dedupeKey: String,
         title: String?,
         text: String,
+        links: List<String> = emptyList(),
+        verdict: String = "No link found",
     ) {
         val eng = localEngine()
         val result = com.squeezecoin.pandorashield.engine.ScanResult(
             kind = ScanKind.LINK,
-            subject = packageName,
+            subject = title?.takeIf { it.isNotBlank() } ?: packageName,
             gate = com.squeezecoin.pandorashield.engine.GateVerdict.PASS,
-            headline = "Notification logged",
+            headline = "Notification scanned",
             pandoraVerdict = "CLEAN",
-            reason = "Logged notification from $packageName. No link or contract address was present.",
+            reason = "App $packageName · sender ${title ?: "unknown"} · links ${links.ifEmpty { listOf("none") }.joinToString()} · $verdict",
             nextStep = "No action.",
             flags = emptyList(),
         )
@@ -145,7 +268,7 @@ class ShieldRepository(private val context: Context) {
                 kind = "LINK",
                 gate = "PASS",
                 pandoraVerdict = "CLEAN",
-                subject = packageName,
+                subject = result.subject,
                 reason = result.reason,
                 headline = result.headline,
                 json = json.toString(),

@@ -31,6 +31,7 @@ data class ShieldSettings(
     val coinGeckoKey: String = "",
     val mcpUrl: String = "",
     val mcpToken: String = "",
+    val safeBrowsingKey: String = "",
 )
 
 class SettingsStore(private val context: Context) {
@@ -54,6 +55,7 @@ class SettingsStore(private val context: Context) {
         val cgKey = stringPreferencesKey("cg_key")
         val mcpUrl = stringPreferencesKey("mcp_url")
         val mcpToken = stringPreferencesKey("mcp_token")
+        val safeBrowsing = stringPreferencesKey("safe_browsing_key")
         val trustedCallers = stringPreferencesKey("trusted_callers")
     }
 
@@ -78,6 +80,7 @@ class SettingsStore(private val context: Context) {
             coinGeckoKey = p[K.cgKey] ?: "",
             mcpUrl = p[K.mcpUrl] ?: "",
             mcpToken = p[K.mcpToken] ?: "",
+            safeBrowsingKey = p[K.safeBrowsing] ?: "",
         )
     }
 
@@ -99,6 +102,10 @@ class SettingsStore(private val context: Context) {
     suspend fun setFreeVitals(on: Boolean) = setBool(K.freeVitals, on)
     suspend fun setPaidCg(on: Boolean) = setBool(K.paidCg, on)
     suspend fun setPaidMcp(on: Boolean) = setBool(K.paidMcp, on)
+
+    suspend fun setSafeBrowsingKey(v: String) {
+        context.dataStore.edit { it[K.safeBrowsing] = v }
+    }
 
     suspend fun setCoinGeckoKey(v: String) {
         context.dataStore.edit { it[K.cgKey] = v }

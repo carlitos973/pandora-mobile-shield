@@ -56,6 +56,8 @@ data class VoipParseDecision(
 object VoipCallParser {
     const val UNKNOWN_CALLER = "Unknown caller"
     const val FLAG_ONGOING_EVENT = 0x00000002
+    const val FLAG_GROUP_SUMMARY = 0x00000200
+    private val CHAT_SUMMARY = Regex("""(?i)^\d+\s+new messages?(?:\s+from\s+\d+\s+chats?)?$""")
 
     val PACKAGES = mapOf(
         "com.whatsapp" to "WhatsApp",
@@ -132,9 +134,15 @@ object VoipCallParser {
         if (CallStatusFilter.isStatusNotification(facts.title, facts.text, facts.subText, facts.callPerson)) {
             return VoipParseDecision(null, "status banner")
         }
-        val missedText = looksMissed(blob)
+        if (isChatSummary(facts)) {
+            return VoipParseDecision(null, "chat summary")
+        }
+        val missedText = looksMissed(ownCallText(facts))
         val discordRing = isDiscordRing(facts)
         val ringing = (isRinging(facts, callStyle, ongoing) || discordRing) && !missedText
+        if (isGroupSummary(facts) && !ringing) {
+            return VoipParseDecision(null, "group summary")
+        }
         val missed = missedText && !ringing
         val channelCall = facts.channelId.orEmpty().contains("call", ignoreCase = true)
         val signal = facts.category.equals("call", true) ||
@@ -313,8 +321,34 @@ object VoipCallParser {
         if (looksMissedFallback(stripped) || looksIncoming(stripped) || looksMissed(stripped)) return null
         if (CallStatusFilter.isStatusText(stripped)) return null
         if (stripped.startsWith("ndid_", ignoreCase = true)) return null
+        if (isChatSummaryText(stripped)) return null
         return stripped
     }
+
+    fun isChatSummaryText(raw: String?): Boolean {
+        val value = raw?.trim().orEmpty()
+        if (value.isEmpty()) return false
+        return CHAT_SUMMARY.matches(value) || value.contains("new messages from", ignoreCase = true)
+    }
+
+    fun isChatSummary(facts: VoipNotificationFacts): Boolean =
+        listOf(facts.title, facts.titleBig, facts.text, facts.subText, facts.ticker, facts.remoteText)
+            .any { isChatSummaryText(it) } ||
+            facts.messagingTexts.any { isChatSummaryText(it) }
+
+    fun isGroupSummary(facts: VoipNotificationFacts): Boolean =
+        (facts.flags and FLAG_GROUP_SUMMARY) != 0
+
+    fun ownCallText(facts: VoipNotificationFacts): String =
+        listOfNotNull(
+            facts.title,
+            facts.titleBig,
+            facts.text,
+            facts.subText,
+            facts.ticker,
+            facts.remoteText,
+            facts.messagingTexts.joinToString(" ").ifBlank { null },
+        ).joinToString(" ")
 
     fun callerCandidates(facts: VoipNotificationFacts, app: String): List<Pair<String, String?>> {
         val remoteLines = facts.remoteText.orEmpty().lines()

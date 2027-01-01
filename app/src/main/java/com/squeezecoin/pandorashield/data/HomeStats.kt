@@ -60,14 +60,17 @@ object HomeStats {
     fun isDomainBlock(row: ReceiptEntity): Boolean =
         (row.sourceKind == "DNS" || row.kind == "DNS") && row.gate == "BLOCK"
 
-    fun isNotification(row: ReceiptEntity): Boolean = row.sourceKind == "NOTIFY_ALL"
+    fun isNotification(row: ReceiptEntity): Boolean =
+        row.sourceKind == "NOTIFY_ALL" || row.headline == "Notification scanned" || isNotificationLog(row)
 
     fun isNotificationLog(row: ReceiptEntity): Boolean =
         row.headline == "Notification logged" ||
             row.reason.startsWith("Logged notification")
 
     fun isLinkScan(row: ReceiptEntity): Boolean {
-        if (row.sourceKind != "NOTIFY_ALL" || isNotificationLog(row)) return false
+        if (row.sourceKind != "NOTIFY_LINK" && row.sourceKind != "NOTIFY_ALL") return false
+        if (isNotification(row) && row.sourceKind == "NOTIFY_ALL") return false
+        if (isNotificationLog(row)) return false
         if (Extractor.isSolanaAddress(row.subject)) return false
         return looksLikeLink(row.subject)
     }
@@ -112,7 +115,20 @@ object HomeStats {
 
     fun callWho(row: ReceiptEntity): String {
         if (row.headline.startsWith("Trusted · Discord friend")) return row.headline
+        if (row.headline.contains("missed call", ignoreCase = true)) return row.headline
         return row.subject.ifBlank { "Unknown" }
+    }
+
+    fun linkVerdict(row: ReceiptEntity): String = when (row.gate) {
+        "BLOCK" -> "Block"
+        "HOLD", "INCOMPLETE" -> "Warn"
+        else -> "Safe"
+    }
+
+    fun linkSender(row: ReceiptEntity): String {
+        val reason = row.reason
+        if (!reason.startsWith("Sender: ")) return "Unknown sender"
+        return reason.removePrefix("Sender: ").substringBefore('.').ifBlank { "Unknown sender" }
     }
 
     fun callBadge(row: ReceiptEntity): String =
@@ -134,19 +150,20 @@ object HomeStats {
         }
     }
 
-    fun callMatchReason(row: ReceiptEntity): String {
-        val reason = row.reason
-        return when {
+    fun callMatchReason(row: ReceiptEntity): String = matchSource(row.reason)
+
+    fun matchSource(reason: String): String = when {
+        reason.contains("Discord friend") -> "Discord friend (DM call rang)"
+        reason.contains("Trusted caller") || reason.contains("Trusted list") -> "Trusted list"
+        reason.contains("Contact name match") ||
+            reason.contains("Matched by display name") ||
+            reason.contains("Saved WhatsApp contact") -> "Contact name match"
+        reason.contains("Contact number match") ||
             reason.contains(com.squeezecoin.pandorashield.call.ContactResolver.BY_NUMBER) ||
-                reason.contains("Matched by number") ||
-                reason.contains("Saved contact") -> com.squeezecoin.pandorashield.call.ContactResolver.BY_NUMBER
-            reason.contains("Matched by display name") -> com.squeezecoin.pandorashield.call.ContactResolver.BY_NAME
-            reason.contains("Discord friend") -> "Discord friend (DM call rang)"
-            reason.contains("Trusted caller") -> "Trusted caller"
-            reason.contains("Saved WhatsApp contact") -> "Saved WhatsApp contact name"
-            reason.contains("Person URI") -> "Matched contact by Person URI"
-            else -> com.squeezecoin.pandorashield.call.ContactResolver.NONE
-        }
+            reason.contains("Matched by number") ||
+            reason.contains("Person URI") ||
+            reason.contains("Saved contact") -> "Contact number match"
+        else -> "No contact match"
     }
 
     fun labelForPackage(packageName: String?): String {
@@ -162,6 +179,10 @@ object HomeStats {
             pkg == "com.discord" -> "Discord"
             pkg.startsWith("com.facebook.orca") || pkg.startsWith("com.facebook.mlite") -> "Messenger"
             pkg == "com.google.android.apps.googlevoice" -> "Google Voice"
+            pkg == "com.google.android.youtube" -> "YouTube"
+            pkg == "com.facebook.katana" -> "Facebook"
+            pkg == "com.google.android.gm" -> "Gmail"
+            pkg == "com.instagram.android" -> "Instagram"
             else -> pkg
         }
     }

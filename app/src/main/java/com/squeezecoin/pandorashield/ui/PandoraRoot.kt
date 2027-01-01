@@ -194,7 +194,7 @@ private fun DashboardScreen(
         Text("Live shield telemetry", color = Lemon, fontWeight = FontWeight.SemiBold)
         Text("DNS blocks ${counts.domainsBlocked} · links scanned ${counts.linksScanned} · notifications scanned ${counts.notificationsScanned} · calls screened ${counts.callsScreened} · CAs checked ${counts.casChecked}", color = Mute, fontSize = 13.sp)
         LayerRow("Web & drainer blocker", settings.dnsShield && vpnRunning, "Local DNS VPN, no remote server")
-        LayerRow("Link & CA scanner", settings.linkScanner, "Messages, Telegram, X, SimpleX, WhatsApp, Signal")
+        LayerRow("Link & CA scanner", settings.linkScanner, "All apps · every notification and link")
         LayerRow("Scam call screen", settings.callScreen, "Does not replace the dialer")
         LayerRow("Wallet / CA pre-sign", settings.caCheck, "Share, tile, clipboard, paste")
         Text(
@@ -824,6 +824,21 @@ private fun SettingsScreen(
         }
         Toggle("Paid CoinGecko Pro (off by default)", s.paidCoinGecko, vm::setPaidCg)
         Toggle("Paid Pandora MCP scans (off by default)", s.paidPandoraMcp, vm::setPaidMcp)
+        var safeKey by remember { mutableStateOf(s.safeBrowsingKey) }
+        OutlinedTextField(
+            value = safeKey,
+            onValueChange = {
+                safeKey = it
+                vm.setSafeBrowsingKey(it)
+            },
+            label = { Text("Google Safe Browsing API key") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            if (s.safeBrowsingKey.isBlank()) "Safe Browsing not configured" else "Safe Browsing key saved on this device",
+            color = Mute,
+            fontSize = 12.sp,
+        )
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = onNotifAccess) { Text("Open notification access", color = Lemon) }
         TextButton(onClick = onOverlay) { Text("Allow display over other apps", color = Lemon) }
@@ -960,13 +975,14 @@ private fun HomeStatRow(
             when (kind) {
                 HomeStatKind.LINKS -> {
                     Text(row.subject, color = Cream, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                    Text("${HomeStats.sourceApp(row)} · $time", color = Mute, fontSize = 12.sp)
-                    Text(row.gate, color = verdictColor, fontWeight = FontWeight.Bold)
+                    Text("${HomeStats.sourceApp(row)} · ${HomeStats.linkSender(row)} · $time", color = Mute, fontSize = 12.sp)
+                    Text("${HomeStats.linkVerdict(row)} · ${row.reason}", color = verdictColor, fontWeight = FontWeight.Bold)
                 }
                 HomeStatKind.NOTIFICATIONS -> {
                     Text(HomeStats.sourceApp(row), color = Cream, fontWeight = FontWeight.SemiBold)
-                    Text(if (HomeStats.isNotificationLog(row)) "No link found" else row.subject, color = Mute, fontSize = 12.sp)
-                    Text("$time · ${row.gate}", color = verdictColor, fontSize = 12.sp)
+                    Text(row.subject, color = Mute, fontSize = 12.sp)
+                    Text(row.reason, color = Mute, fontSize = 12.sp)
+                    Text("$time · ${row.headline}", color = verdictColor, fontSize = 12.sp)
                 }
                 HomeStatKind.CALLS -> {
                     Text(HomeStats.callBadge(row), color = Lemon, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -1009,6 +1025,10 @@ private fun ReceiptDetailScreen(row: ReceiptEntity, onBack: () -> Unit) {
         TextButton(onClick = onBack) { Text("Back", color = Lemon) }
         Text("Receipt", color = Lemon, fontWeight = FontWeight.Bold, fontSize = 20.sp)
         ReceiptRow(row)
+        if (row.kind == "CALL" || row.sourceKind == "VOIP_CALL" || row.sourceKind == "PSTN_CALL") {
+            Text(HomeStats.callBadge(row), color = Lemon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(HomeStats.callMatchReason(row), color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
         Text(row.reason, color = Cream, fontSize = 13.sp)
         Text(row.hash, color = Mute, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
         Text(row.json, color = Mute, fontFamily = FontFamily.Monospace, fontSize = 10.sp)

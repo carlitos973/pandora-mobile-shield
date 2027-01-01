@@ -147,7 +147,13 @@ class DnsShieldVpnService : VpnService() {
                     }
                     if (settings.nxdomain) DnsPacket.buildNxDomain(query) else DnsPacket.buildSinkhole(query)
                 } else {
-                    forward(query.dnsPayload) ?: DnsPacket.buildNxDomain(query)
+                    val cached = repo.cachedSite(host)
+                    if (cached?.label == com.squeezecoin.pandorashield.engine.SiteLabel.SCAM_BLOCKED) {
+                        if (settings.nxdomain) DnsPacket.buildNxDomain(query) else DnsPacket.buildSinkhole(query)
+                    } else {
+                        repo.verifySiteAsync(host)
+                        forward(query.dnsPayload) ?: DnsPacket.buildNxDomain(query)
+                    }
                 }
             } catch (error: Exception) {
                 ShieldLog.e("DNS shield query failed for $host", error)
