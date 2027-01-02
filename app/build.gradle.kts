@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,15 +15,41 @@ android {
         applicationId = "com.squeezecoin.pandorashield"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "4"
+        versionCode = 26
+        versionName = "1.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    val keystoreProperties = Properties()
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+    }
+    fun signingValue(envName: String, propertyName: String): String? =
+        System.getenv(envName)?.takeIf { it.isNotBlank() }
+            ?: keystoreProperties.getProperty(propertyName)?.takeIf { value -> value.isNotBlank() }
+
+    signingConfigs {
+        create("release") {
+            val storePath = signingValue("PANDORA_RELEASE_STORE_FILE", "storeFile")
+            if (storePath != null) {
+                storeFile = file(storePath)
+                storePassword = signingValue("PANDORA_RELEASE_STORE_PASSWORD", "storePassword")
+                keyAlias = signingValue("PANDORA_RELEASE_KEY_ALIAS", "keyAlias")
+                keyPassword = signingValue("PANDORA_RELEASE_KEY_PASSWORD", "keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -63,6 +91,7 @@ android {
     sourceSets {
         getByName("test").assets.srcDir("$projectDir/schemas")
         getByName("debug").assets.srcDir("$projectDir/schemas")
+        maybeCreate("testRelease").assets.srcDir("$projectDir/schemas")
     }
 }
 
@@ -93,6 +122,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
@@ -106,4 +140,15 @@ dependencies {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// Release unit tests read merged release assets. Keep Room schemas out of the APK
+// and copy them into that asset folder only for the unit-test task.
+tasks.register<Copy>("copyReleaseUnitTestSchemas") {
+    dependsOn("mergeReleaseAssets")
+    from("$projectDir/schemas")
+    into(layout.buildDirectory.dir("intermediates/assets/release/mergeReleaseAssets"))
+}
+tasks.matching { it.name == "testReleaseUnitTest" || it.name == "packageReleaseUnitTestForUnitTest" }.configureEach {
+    dependsOn("copyReleaseUnitTestSchemas")
 }

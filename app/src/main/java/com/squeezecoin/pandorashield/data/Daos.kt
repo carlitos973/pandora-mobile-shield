@@ -89,6 +89,12 @@ interface ReceiptDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(row: ReceiptEntity)
 
+    @Query("DELETE FROM receipts WHERE receiptId = :id")
+    suspend fun delete(id: String)
+
+    @Query("SELECT * FROM receipts WHERE kind = 'CALL' OR sourceKind = 'PSTN_CALL' OR sourceKind = 'VOIP_CALL' ORDER BY createdAt DESC")
+    suspend fun callRows(): List<ReceiptEntity>
+
     @Query("SELECT COUNT(*) FROM receipts WHERE kind = :kind")
     suspend fun countKind(kind: String): Int
 }

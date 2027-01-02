@@ -17,10 +17,13 @@ bin/
 gen/
 out/
 .kotlin/
+**/.kotlin/
 *.keystore
 !debug.keystore
+keystore.properties
 secrets.properties
 .env
 *.log
 /dist/
+dist/
 /artifacts/

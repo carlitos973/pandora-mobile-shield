@@ -100,6 +100,40 @@ class ReceiptSchemaMigrationTest {
     }
 
     @Test
+    fun migrateV3ToV5KeepsLegacyCallRows() {
+        helper.createDatabase(TEST_DB_V5, 3).apply {
+            execSQL(
+                """
+                INSERT INTO receipts (
+                    receiptId, hash, kind, gate, pandoraVerdict, subject, reason, headline, json,
+                    createdAt, sourceKind, flagged, dedupeKey, dedupKey, capabilityBadge, packageName
+                ) VALUES
+                ('PBM-LEGACY-CALL', 'h', 'CALL', 'HOLD', 'WATCH', 'Unknown', 'No contact match.', 'VoIP call warning', '{}', 1231, 'VOIP_CALL', 1, NULL, NULL, 'WARN_ONLY', NULL)
+                """.trimIndent(),
+            )
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(
+            TEST_DB_V5,
+            5,
+            true,
+            AppDatabase.MIGRATION_3_4,
+            AppDatabase.MIGRATION_4_5,
+        )
+        db.query("SELECT subject, sourceKind, packageName, capabilityBadge FROM receipts WHERE receiptId = 'PBM-LEGACY-CALL'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+            assertThat(cursor.getString(0)).isEqualTo("Unknown")
+            assertThat(cursor.getString(1)).isEqualTo("VOIP_CALL")
+            assertThat(cursor.isNull(2)).isTrue()
+            assertThat(cursor.getString(3)).isEqualTo("WARN_ONLY")
+        }
+        db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'genesis_cache'").use { cursor ->
+            assertThat(cursor.moveToFirst()).isTrue()
+        }
+        db.close()
+    }
+
+    @Test
     fun cleanInstallCreatesV4Schema() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
@@ -179,5 +213,6 @@ class ReceiptSchemaMigrationTest {
 
     companion object {
         private const val TEST_DB = "migration-v3-v4"
+        private const val TEST_DB_V5 = "migration-v3-v5"
     }
 }

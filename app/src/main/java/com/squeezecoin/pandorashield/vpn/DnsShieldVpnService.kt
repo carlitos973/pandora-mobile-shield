@@ -25,7 +25,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.DatagramPacket
@@ -141,13 +140,21 @@ class DnsShieldVpnService : VpnService() {
             val dnsResponse = try {
                 val settings = repo.settings.current()
                 val match = DomainMatcher.match(host, repo.blockedDomains(), repo.allowDomains())
-                if (match.blocked) {
-                    runBlocking {
-                        repo.scanDomainAndStore(host, ScanKind.DNS)
-                    }
+                val feedHit = repo.liveFeedHit(host)
+                val cached = repo.cachedSite(host)
+                val block = match.blocked || feedHit != null ||
+                    cached?.label == com.squeezecoin.pandorashield.engine.SiteLabel.SCAM_BLOCKED ||
+                    cached?.label == com.squeezecoin.pandorashield.engine.SiteLabel.SUSPICIOUS
+                if (block) {
+                    repo.scanDomainAndStore(host, ScanKind.DNS)
                     if (settings.nxdomain) DnsPacket.buildNxDomain(query) else DnsPacket.buildSinkhole(query)
-                } else {
+                } else if (cached?.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT ||
+                    cached?.label == com.squeezecoin.pandorashield.engine.SiteLabel.NO_RED_FLAGS
+                ) {
                     forward(query.dnsPayload) ?: DnsPacket.buildNxDomain(query)
+                } else {
+                    repo.verifySiteAsync(host)
+                    if (settings.nxdomain) DnsPacket.buildNxDomain(query) else DnsPacket.buildSinkhole(query)
                 }
             } catch (error: Exception) {
                 ShieldLog.e("DNS shield query failed for $host", error)

@@ -55,6 +55,7 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
     fun setLinks(on: Boolean) = viewModelScope.launch { repo.settings.setLinks(on) }
     fun setCalls(on: Boolean) = viewModelScope.launch { repo.settings.setCalls(on) }
     fun setVoip(on: Boolean) = viewModelScope.launch { repo.settings.setVoip(on) }
+    fun setMatchVoipNames(on: Boolean) = viewModelScope.launch { repo.settings.setMatchVoipNames(on) }
     fun setCa(on: Boolean) = viewModelScope.launch { repo.settings.setCa(on) }
     fun setNxdomain(on: Boolean) = viewModelScope.launch { repo.settings.setNxdomain(on) }
     fun setNonContacts(on: Boolean) = viewModelScope.launch { repo.settings.setNonContacts(on) }
@@ -62,22 +63,31 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
     fun setFreeVitals(on: Boolean) = viewModelScope.launch { repo.settings.setFreeVitals(on) }
     fun setPaidCg(on: Boolean) = viewModelScope.launch { repo.settings.setPaidCg(on) }
     fun setPaidMcp(on: Boolean) = viewModelScope.launch { repo.settings.setPaidMcp(on) }
+    fun setSafeBrowsingKey(value: String) = viewModelScope.launch { repo.settings.setSafeBrowsingKey(value) }
 
-    fun scan(text: String, kind: ScanKind = ScanKind.MANUAL) = viewModelScope.launch {
+    fun clearLastScan() {
+        lastScan.value = null
+        lastReceiptId.value = null
+        lastError.value = null
+    }
+
+    fun scan(text: String, kind: ScanKind = ScanKind.MANUAL, inputSource: String = "paste") = viewModelScope.launch {
         if (text.isBlank()) return@launch
         busy.value = true
         lastError.value = null
         try {
             val mint = text.trim()
-            if (com.squeezecoin.pandorashield.engine.Extractor.isSolanaAddress(mint)) {
-                val (result, receipt) = repo.scanMintProgressive(mint, kind) { partial ->
+            if (com.squeezecoin.pandorashield.engine.ScanCapture.isMint(mint) ||
+                com.squeezecoin.pandorashield.engine.Extractor.isSolanaAddress(mint)
+            ) {
+                val (result, receipt) = repo.scanMintProgressive(mint, kind, inputSource) { partial ->
                     lastScan.value = partial
                     busy.value = false
                 }
                 lastScan.value = result
                 lastReceiptId.value = receipt.receiptId
             } else {
-                val (result, receipt) = repo.scanAndStore(text, kind, localOnly = false)
+                val (result, receipt) = repo.scanAndStore(text, kind, localOnly = false, inputSource = inputSource)
                 lastScan.value = result
                 lastReceiptId.value = receipt.receiptId
             }
@@ -97,4 +107,25 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
     fun removeNumber(n: String, type: String) = viewModelScope.launch { repo.removeNumber(n, type) }
 
     fun export() = viewModelScope.launch { exportJson.value = repo.exportReceiptsJson() }
+
+    val trustedCallers: StateFlow<Set<String>> = repo.settings.trustedCallerFlow.stateIn(
+        viewModelScope, SharingStarted.Eagerly, emptySet(),
+    )
+
+    fun trustCaller(packageName: String, name: String) = viewModelScope.launch {
+        repo.settings.trustCaller(packageName, name)
+    }
+
+    fun addTrustedHandle(raw: String) = viewModelScope.launch {
+        repo.settings.addTrustedHandle(raw)
+    }
+
+    fun removeTrustedHandle(key: String) = viewModelScope.launch {
+        repo.settings.removeTrustedHandle(key)
+    }
+
+    fun repairCalls() = viewModelScope.launch {
+        val contacts = com.squeezecoin.pandorashield.call.ContactNameCache.snapshot()
+        repo.repairCallHistory(contacts)
+    }
 }

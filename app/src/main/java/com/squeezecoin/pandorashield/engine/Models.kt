@@ -1,6 +1,6 @@
 package com.squeezecoin.pandorashield.engine
 
-enum class GateVerdict { PASS, HOLD, BLOCK, INCOMPLETE, ISSUER }
+enum class GateVerdict { PASS, CLEAR, HOLD, BLOCK, INCOMPLETE, ISSUER }
 
 enum class ScanKind { DNS, LINK, CALL, CA, CLIPBOARD, SHARE, MANUAL, TX }
 

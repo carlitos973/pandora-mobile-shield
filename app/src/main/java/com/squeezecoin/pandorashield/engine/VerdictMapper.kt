@@ -54,6 +54,8 @@ object VerdictMapper {
         }
         GateVerdict.PASS ->
             "No red flags found on the checks that ran. That is not a safety guarantee."
+        GateVerdict.CLEAR ->
+            "No red flags found. This host is not on the Pandora safe list."
         GateVerdict.ISSUER ->
             "This is an issuer-controlled stablecoin. The issuer can mint and freeze by design."
     }

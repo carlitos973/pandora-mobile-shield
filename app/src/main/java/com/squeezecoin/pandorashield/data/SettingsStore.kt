@@ -18,6 +18,7 @@ data class ShieldSettings(
     val linkScanner: Boolean = true,
     val callScreen: Boolean = true,
     val voipWarnings: Boolean = true,
+    val matchVoipNames: Boolean = true,
     val caCheck: Boolean = true,
     val nxdomain: Boolean = true,
     val filterNonContacts: Boolean = false,
@@ -30,6 +31,7 @@ data class ShieldSettings(
     val coinGeckoKey: String = "",
     val mcpUrl: String = "",
     val mcpToken: String = "",
+    val safeBrowsingKey: String = "",
 )
 
 class SettingsStore(private val context: Context) {
@@ -40,6 +42,7 @@ class SettingsStore(private val context: Context) {
         val links = booleanPreferencesKey("links")
         val calls = booleanPreferencesKey("calls")
         val voip = booleanPreferencesKey("voip")
+        val matchVoipNames = booleanPreferencesKey("match_voip_names")
         val ca = booleanPreferencesKey("ca")
         val nxdomain = booleanPreferencesKey("nxdomain")
         val nonContacts = booleanPreferencesKey("non_contacts")
@@ -52,6 +55,8 @@ class SettingsStore(private val context: Context) {
         val cgKey = stringPreferencesKey("cg_key")
         val mcpUrl = stringPreferencesKey("mcp_url")
         val mcpToken = stringPreferencesKey("mcp_token")
+        val safeBrowsing = stringPreferencesKey("safe_browsing_key")
+        val trustedCallers = stringPreferencesKey("trusted_callers")
     }
 
     val flow: Flow<ShieldSettings> = context.dataStore.data.map { p ->
@@ -62,6 +67,7 @@ class SettingsStore(private val context: Context) {
             linkScanner = p[K.links] ?: true,
             callScreen = p[K.calls] ?: true,
             voipWarnings = p[K.voip] ?: true,
+            matchVoipNames = p[K.matchVoipNames] ?: true,
             caCheck = p[K.ca] ?: true,
             nxdomain = p[K.nxdomain] ?: true,
             filterNonContacts = p[K.nonContacts] ?: false,
@@ -74,6 +80,7 @@ class SettingsStore(private val context: Context) {
             coinGeckoKey = p[K.cgKey] ?: "",
             mcpUrl = p[K.mcpUrl] ?: "",
             mcpToken = p[K.mcpToken] ?: "",
+            safeBrowsingKey = p[K.safeBrowsing] ?: "",
         )
     }
 
@@ -85,6 +92,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setLinks(on: Boolean) = setBool(K.links, on)
     suspend fun setCalls(on: Boolean) = setBool(K.calls, on)
     suspend fun setVoip(on: Boolean) = setBool(K.voip, on)
+    suspend fun setMatchVoipNames(on: Boolean) = setBool(K.matchVoipNames, on)
     suspend fun setCa(on: Boolean) = setBool(K.ca, on)
     suspend fun setNxdomain(on: Boolean) = setBool(K.nxdomain, on)
     suspend fun setNonContacts(on: Boolean) = setBool(K.nonContacts, on)
@@ -95,9 +103,38 @@ class SettingsStore(private val context: Context) {
     suspend fun setPaidCg(on: Boolean) = setBool(K.paidCg, on)
     suspend fun setPaidMcp(on: Boolean) = setBool(K.paidMcp, on)
 
+    suspend fun setSafeBrowsingKey(v: String) {
+        context.dataStore.edit { it[K.safeBrowsing] = v }
+    }
+
     suspend fun setCoinGeckoKey(v: String) {
         context.dataStore.edit { it[K.cgKey] = v }
     }
+
+    suspend fun trustedCallers(): Set<String> =
+        currentTrusted(context.dataStore.data.first()[K.trustedCallers])
+
+    val trustedCallerFlow: Flow<Set<String>> = context.dataStore.data.map { currentTrusted(it[K.trustedCallers]) }
+
+    suspend fun trustCaller(packageName: String, name: String) {
+        val next = trustedCallers() + com.squeezecoin.pandorashield.call.VoipFriendTrust.key(packageName, name)
+        context.dataStore.edit { it[K.trustedCallers] = next.joinToString("\n") }
+    }
+
+    suspend fun addTrustedHandle(raw: String) {
+        val key = raw.trim()
+        if (key.isEmpty() || !key.contains("|")) return
+        val next = trustedCallers() + key
+        context.dataStore.edit { it[K.trustedCallers] = next.joinToString("\n") }
+    }
+
+    suspend fun removeTrustedHandle(key: String) {
+        val next = trustedCallers() - key
+        context.dataStore.edit { it[K.trustedCallers] = next.joinToString("\n") }
+    }
+
+    private fun currentTrusted(raw: String?): Set<String> =
+        raw.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
     suspend fun setMcp(url: String, token: String) {
         context.dataStore.edit {

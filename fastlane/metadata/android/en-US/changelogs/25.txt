@@ -1,0 +1,7 @@
+Pandora Mobile Shield 1.0.0 (4o10)
+
+- Short links are cached by the full URL, so one t.co link cannot reuse another link's destination.
+- Unresolved short links stay unverified and retry on a live backoff schedule.
+- Clean sites with no red flag show No red flags found. Suspicious is used only when a check finds a real signal.
+- The scam blocklist is an exact on-disk index. Phone heap stayed around 14-20MB in the soak.
+- Discord message notifications, including image messages, are scanned as messages and are not treated as calls.

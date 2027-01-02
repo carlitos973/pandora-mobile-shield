@@ -70,28 +70,57 @@ object CallRules {
             )
         }
         val inContacts = contacts.any { numbersMatch(normalized, it) }
+        if (inContacts) {
+            return CallDecision(
+                action = CallAction.ALLOW,
+                gate = GateVerdict.PASS,
+                reason = "Saved contact.",
+                headline = "Trusted",
+            )
+        }
         if (filterNonContacts && contacts.isNotEmpty() && !inContacts) {
             return CallDecision(
                 action = CallAction.SILENCE,
                 gate = GateVerdict.HOLD,
                 reason = "Not in your contacts. Optional non-contacts filter is on.",
-                headline = "Not in contacts",
+                headline = "Not trusted",
             )
         }
-        if (sdkInt >= 30 && verificationStatus == VERIFICATION_NOT_VERIFIED && !inContacts) {
+        if (sdkInt >= 30 && verificationStatus == VERIFICATION_PASSED) {
             return CallDecision(
-                action = CallAction.FLAG,
+                action = CallAction.ALLOW,
                 gate = GateVerdict.HOLD,
-                reason = "Caller ID was not verified (STIR/SHAKEN). Treat unexpected login-code requests as a scam.",
-                headline = "Unverified caller",
+                reason = "STIR/SHAKEN passed. That means the number was not spoofed, not that the caller is trusted.",
+                headline = "Not trusted",
             )
         }
         return CallDecision(
-            action = CallAction.ALLOW,
-            gate = GateVerdict.PASS,
-            reason = "No scam-call rule matched.",
-            headline = "Call allowed",
+            action = CallAction.FLAG,
+            gate = GateVerdict.HOLD,
+            reason = "Caller ID was not verified (STIR/SHAKEN), or verification is unavailable.",
+            headline = "Not trusted",
         )
+    }
+
+    fun trusted(decision: CallDecision): Boolean = decision.gate == GateVerdict.PASS
+
+    fun toE164Us(number: String?): String? {
+        if (number.isNullOrBlank()) return null
+        val digits = digits(number)
+        return when {
+            digits.length == 10 -> "+1$digits"
+            digits.length == 11 && digits.startsWith("1") -> "+$digits"
+            number.trim().startsWith("+") && digits.length >= 8 -> "+$digits"
+            else -> null
+        }
+    }
+
+    fun looksLikePhone(value: String?): Boolean {
+        if (value.isNullOrBlank()) return false
+        val digits = digits(value)
+        if (digits.length < 7) return false
+        val stripped = value.filter { !it.isWhitespace() && it != '-' && it != '(' && it != ')' && it != '.' && it != '+' }
+        return stripped.all { it.isDigit() } && digits.length >= 7
     }
 
     fun normalizeNumber(number: String?): String {
@@ -110,9 +139,19 @@ object CallRules {
         val db = digits(b)
         if (da.isEmpty() || db.isEmpty()) return false
         if (da == db) return true
+        val na = nationalUs(da)
+        val nb = nationalUs(db)
+        if (na != null && na == nb) return true
         val short = if (da.length < db.length) da else db
         val long = if (da.length < db.length) db else da
         return short.length >= 10 && long.endsWith(short)
+    }
+
+    /** US national 10-digit form for +1, 1, and bare 10-digit numbers. */
+    fun nationalUs(digits: String): String? = when {
+        digits.length == 10 -> digits
+        digits.length == 11 && digits.startsWith("1") -> digits.substring(1)
+        else -> null
     }
 
     fun looksLikeWangiri(number: String): Boolean {

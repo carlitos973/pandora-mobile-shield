@@ -1,0 +1,5 @@
+Pandora Mobile Shield 1.0.1
+
+- QR scanning uses ZXing. Photo text recognition uses on-device Tesseract with the English fast model.
+- Google ML Kit is no longer included.
+- The release build is minified and limited to arm64-v8a.

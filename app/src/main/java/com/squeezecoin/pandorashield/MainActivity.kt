@@ -27,9 +27,16 @@ class MainActivity : ComponentActivity() {
     private val vm: ShieldViewModel by viewModels()
     private var vpnRunning by mutableStateOf(false)
     private var pendingScan: String? = null
+    private var openReceipts by mutableStateOf(false)
+    private var openReceiptId by mutableStateOf<String?>(null)
 
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    private val contactsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val contactsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            com.squeezecoin.pandorashield.call.ContactNameCache.refresh(this)
+            vm.repairCalls()
+        }
+    }
     private val vpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == RESULT_OK) startVpn()
     }
@@ -38,6 +45,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingScan = intent.getStringExtra("scan_text") ?: extractShare(intent)
+        openReceipts = intent.getStringExtra("open") == "receipts"
+        openReceiptId = intent.getStringExtra("receipt_id")
         setContent {
             PandoraTheme {
                 PandoraRoot(
@@ -51,6 +60,8 @@ class MainActivity : ComponentActivity() {
                     onToggleVpn = { on -> if (on) prepareVpn() else stopVpn() },
                     vpnRunning = vpnRunning,
                     initialScan = pendingScan,
+                    openReceipts = openReceipts,
+                    initialReceiptId = openReceiptId,
                 )
             }
         }
@@ -60,6 +71,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vpnRunning = DnsShieldVpnService.isRunning
+        com.squeezecoin.pandorashield.call.ContactNameCache.ensureLoaded(this)
         maybeClipboardCheck()
     }
 
@@ -67,6 +79,8 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         val text = intent.getStringExtra("scan_text") ?: extractShare(intent)
         if (!text.isNullOrBlank()) vm.scan(text, ScanKind.SHARE)
+        intent.getStringExtra("receipt_id")?.let { openReceiptId = it }
+        if (intent.getStringExtra("open") == "receipts") openReceipts = true
     }
 
     private fun maybeClipboardCheck() {

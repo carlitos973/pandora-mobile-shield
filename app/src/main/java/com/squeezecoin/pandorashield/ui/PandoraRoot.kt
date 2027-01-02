@@ -1,6 +1,7 @@
 package com.squeezecoin.pandorashield.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +61,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.squeezecoin.pandorashield.data.HomeStatKind
+import com.squeezecoin.pandorashield.data.HomeStats
 import com.squeezecoin.pandorashield.data.ReceiptEntity
 import com.squeezecoin.pandorashield.engine.ScanKind
 import com.squeezecoin.pandorashield.engine.ScanResult
@@ -88,6 +91,8 @@ fun PandoraRoot(
     onToggleVpn: (Boolean) -> Unit,
     vpnRunning: Boolean,
     initialScan: String? = null,
+    openReceipts: Boolean = false,
+    initialReceiptId: String? = null,
 ) {
     val settings by vm.settings.collectAsState()
     if (!settings.onboardingDone) {
@@ -101,7 +106,11 @@ fun PandoraRoot(
         )
         return
     }
-    var tab by remember { mutableIntStateOf(if (initialScan != null) 1 else 0) }
+    var tab by remember { mutableIntStateOf(if (openReceipts) 2 else if (initialScan != null) 1 else 0) }
+    var homeList by remember { mutableStateOf<HomeStatKind?>(null) }
+    var openReceiptId by remember { mutableStateOf(initialReceiptId) }
+    var bugReportOpen by remember { mutableStateOf(false) }
+    var bugReceipt by remember { mutableStateOf<ReceiptEntity?>(null) }
     Scaffold(
         containerColor = Ink,
         topBar = {
@@ -117,28 +126,75 @@ fun PandoraRoot(
         },
         bottomBar = {
             NavigationBar(containerColor = Panel) {
-                NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Default.Home, null) }, label = { Text("Home") })
-                NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.Search, null) }, label = { Text("Scan") })
-                NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.History, null) }, label = { Text("Receipts") })
-                NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Lists") })
-                NavigationBarItem(tab == 4, { tab = 4 }, { Icon(Icons.Default.Settings, null) }, label = { Text("Settings") })
+                NavigationBarItem(tab == 0, { tab = 0; homeList = null; openReceiptId = null }, { Icon(Icons.Default.Home, null) }, label = { Text("Home") })
+                NavigationBarItem(tab == 1, { tab = 1; homeList = null; openReceiptId = null }, { Icon(Icons.Default.Search, null) }, label = { Text("Scan") })
+                NavigationBarItem(tab == 2, { tab = 2; homeList = null; openReceiptId = null }, { Icon(Icons.Default.History, null) }, label = { Text("Receipts") })
+                NavigationBarItem(tab == 3, { tab = 3; homeList = null; openReceiptId = null }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Lists") })
+                NavigationBarItem(tab == 4, { tab = 4; homeList = null; openReceiptId = null }, { Icon(Icons.Default.Settings, null) }, label = { Text("Settings") })
             }
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            when (tab) {
-                0 -> DashboardScreen(vm, vpnRunning, onToggleVpn)
-                1 -> ScanScreen(vm, initialScan)
-                2 -> ReceiptsScreen(vm)
-                3 -> ListsScreen(vm)
-                else -> SettingsScreen(vm, onRequestContacts, onRequestNotificationAccess, onRequestCallRole, onRequestVpn, onRequestOverlay)
+            val receiptRows by vm.receipts.collectAsState()
+            val opened = receiptRows.firstOrNull { it.receiptId == openReceiptId }
+            when {
+                bugReportOpen -> BugReportScreen(
+                    receipt = bugReceipt,
+                    onBack = { bugReportOpen = false; bugReceipt = null },
+                )
+                opened != null -> ReceiptDetailScreen(
+                    opened,
+                    onBack = { openReceiptId = null },
+                    onReport = {
+                        bugReceipt = opened
+                        bugReportOpen = true
+                    },
+                )
+                tab == 0 && homeList == HomeStatKind.LINKS -> LinksScannedScreen(
+                    rows = LinksScannedViewModel.rows(receiptRows),
+                    onBack = { homeList = null },
+                    onOpen = { openReceiptId = it },
+                )
+                tab == 0 && homeList == HomeStatKind.NOTIFICATIONS -> NotificationsScannedScreen(
+                    rows = NotificationsScannedViewModel.rows(receiptRows),
+                    onBack = { homeList = null },
+                    onOpen = { openReceiptId = it },
+                )
+                tab == 0 && homeList != null -> HomeStatListScreen(
+                    kind = homeList!!,
+                    rows = HomeStats.rows(homeList!!, receiptRows),
+                    onBack = { homeList = null },
+                    onOpen = { openReceiptId = it.receiptId },
+                    onTrust = { pkg, name -> vm.trustCaller(pkg, name) },
+                )
+                tab == 0 -> DashboardScreen(vm, vpnRunning, onToggleVpn, onOpenStat = { homeList = it })
+                tab == 1 -> ScanScreen(vm, initialScan)
+                tab == 2 -> ReceiptsScreen(vm, onOpen = { openReceiptId = it.receiptId })
+                tab == 3 -> ListsScreen(vm)
+                else -> SettingsScreen(
+                    vm,
+                    onRequestContacts,
+                    onRequestNotificationAccess,
+                    onRequestCallRole,
+                    onRequestVpn,
+                    onRequestOverlay,
+                    onReportBug = {
+                        bugReceipt = null
+                        bugReportOpen = true
+                    },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun DashboardScreen(vm: ShieldViewModel, vpnRunning: Boolean, onToggleVpn: (Boolean) -> Unit) {
+private fun DashboardScreen(
+    vm: ShieldViewModel,
+    vpnRunning: Boolean,
+    onToggleVpn: (Boolean) -> Unit,
+    onOpenStat: (HomeStatKind) -> Unit,
+) {
     val counts by vm.counts.collectAsState()
     val settings by vm.settings.collectAsState()
     Column(
@@ -161,17 +217,18 @@ private fun DashboardScreen(vm: ShieldViewModel, vpnRunning: Boolean, onToggleVp
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            CounterCard("Domains blocked", counts.domainsBlocked, Modifier.weight(1f))
-            CounterCard("Links scanned", counts.linksScanned, Modifier.weight(1f))
+            CounterCard("Domains blocked", counts.domainsBlocked, Modifier.weight(1f)) { onOpenStat(HomeStatKind.DOMAINS) }
+            CounterCard("Links scanned", counts.linksScanned, Modifier.weight(1f)) { onOpenStat(HomeStatKind.LINKS) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            CounterCard("Calls screened", counts.callsScreened, Modifier.weight(1f))
-            CounterCard("CAs checked", counts.casChecked, Modifier.weight(1f))
+            CounterCard("Calls screened", counts.callsScreened, Modifier.weight(1f)) { onOpenStat(HomeStatKind.CALLS) }
+            CounterCard("CAs checked", counts.casChecked, Modifier.weight(1f)) { onOpenStat(HomeStatKind.CAS) }
         }
+        CounterCard("Notifications scanned", counts.notificationsScanned, Modifier.fillMaxWidth()) { onOpenStat(HomeStatKind.NOTIFICATIONS) }
         Text("Live shield telemetry", color = Lemon, fontWeight = FontWeight.SemiBold)
-        Text("DNS blocks ${counts.domainsBlocked} · notifications scanned ${counts.linksScanned} · calls screened ${counts.callsScreened} · CAs checked ${counts.casChecked}", color = Mute, fontSize = 13.sp)
+        Text("DNS blocks ${counts.domainsBlocked} · links scanned ${counts.linksScanned} · notifications scanned ${counts.notificationsScanned} · calls screened ${counts.callsScreened} · CAs checked ${counts.casChecked}", color = Mute, fontSize = 13.sp)
         LayerRow("Web & drainer blocker", settings.dnsShield && vpnRunning, "Local DNS VPN, no remote server")
-        LayerRow("Link & CA scanner", settings.linkScanner, "Messages, Telegram, X, SimpleX, WhatsApp, Signal")
+        LayerRow("Link & CA scanner", settings.linkScanner, "All apps · every notification and link")
         LayerRow("Scam call screen", settings.callScreen, "Does not replace the dialer")
         LayerRow("Wallet / CA pre-sign", settings.caCheck, "Share, tile, clipboard, paste")
         Text(
@@ -183,8 +240,12 @@ private fun DashboardScreen(vm: ShieldViewModel, vpnRunning: Boolean, onToggleVp
 }
 
 @Composable
-private fun CounterCard(label: String, value: Long, modifier: Modifier = Modifier) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
+private fun CounterCard(label: String, value: Long, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Card(
+        modifier.clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(14.dp),
+    ) {
         Column(Modifier.padding(14.dp)) {
             Text(value.toString(), color = Lemon, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             Text(label, color = Mute, fontSize = 12.sp)
@@ -210,30 +271,54 @@ private fun LayerRow(title: String, on: Boolean, detail: String) {
 
 @Composable
 private fun ScanScreen(vm: ShieldViewModel, initial: String?) {
-    var text by remember { mutableStateOf(initial.orEmpty()) }
+    var pane by remember { mutableStateOf(ScanPaneState(text = initial.orEmpty())) }
     val result by vm.lastScan.collectAsState()
     val busy by vm.busy.collectAsState()
     val err by vm.lastError.collectAsState()
     val counts by vm.counts.collectAsState()
+    fun beginNewScan() {
+        pane = pane.beginNewScan()
+        vm.clearLastScan()
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding())) {
         Text("Paste a link, CA, transaction, or wallet address", color = Lemon, fontWeight = FontWeight.Bold)
-        Text("DNS ${counts.domainsBlocked} · links ${counts.linksScanned} · calls ${counts.callsScreened} · CAs ${counts.casChecked}", color = Mute, fontSize = 12.sp)
+        Text(
+            HomeStats.counterLine(counts),
+            color = Mute,
+            fontSize = 12.sp,
+        )
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
-            value = text,
-            onValueChange = { text = it },
+            value = pane.text,
+            onValueChange = { pane = pane.editPaste(it) },
             modifier = Modifier.fillMaxWidth().height(140.dp),
             placeholder = { Text("Mint, URL, or base64/base58 transaction") },
         )
         err?.let { Text(it, color = BlockRed, fontSize = 13.sp) }
         Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = { vm.scan(text, ScanKind.MANUAL) },
-            enabled = !busy,
-            colors = ButtonDefaults.buttonColors(containerColor = Lemon, contentColor = Color(0xFF1A1600)),
-        ) { Text(if (busy) "Checking…" else "Run Pandora check") }
+        ScanCaptureControls(
+            busy = busy,
+            onScanStart = { beginNewScan() },
+            onHit = { found -> pane = pane.applyHit(found) },
+            onRun = {
+                val current = pane
+                pane = current.markChecked()
+                vm.scan(current.text, ScanKind.MANUAL, current.inputSource)
+            },
+        )
+        pane.hit?.let { current ->
+            ScanCandidateBar(
+                hit = current,
+                onPick = { value -> pane = pane.pickCandidate(value) },
+                onCheck = {
+                    pane = pane.markChecked()
+                    vm.scan(current.selected, ScanKind.MANUAL, current.source)
+                },
+                onEdit = { pane = pane.copy(text = current.selected, inputSource = current.source) },
+            )
+        }
         Spacer(Modifier.height(16.dp))
-        result?.let { VerdictCard(it) }
+        if (pane.showResult) result?.let { VerdictCard(it) }
     }
 }
 
@@ -242,10 +327,11 @@ fun VerdictCard(result: ScanResult) {
     val color = when (result.gate.name) {
         "BLOCK" -> BlockRed
         "HOLD", "INCOMPLETE" -> HoldAmber
+        "CLEAR" -> Mute
         "ISSUER" -> Color(0xFF3D7EFF)
         else -> PassGreen
     }
-    val ink = if (result.gate.name == "ISSUER") Cream else Color(0xFF10140A)
+    val ink = if (result.gate.name == "ISSUER" || result.gate.name == "CLEAR") Cream else Color(0xFF10140A)
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(colors = CardDefaults.cardColors(containerColor = color), shape = RoundedCornerShape(16.dp)) {
@@ -618,7 +704,7 @@ private fun ReceiptActions(result: ScanResult, context: android.content.Context)
 }
 
 @Composable
-private fun ReceiptsScreen(vm: ShieldViewModel) {
+private fun ReceiptsScreen(vm: ShieldViewModel, onOpen: (ReceiptEntity) -> Unit = {}) {
     val rows by vm.receipts.collectAsState()
     val exported by vm.exportJson.collectAsState()
     val context = LocalContext.current
@@ -636,16 +722,13 @@ private fun ReceiptsScreen(vm: ShieldViewModel) {
     var sourceFilter by remember { mutableStateOf("ALL") }
     var verdictFilter by remember { mutableStateOf("ALL") }
     var flaggedOnly by remember { mutableStateOf(false) }
-    val visible = rows.filter { row ->
-        val feedOk = showAll || row.flagged || row.gate != "PASS"
-        val sourceOk = sourceFilter == "ALL" || row.sourceKind == sourceFilter ||
-            (sourceFilter == "NOTIFY" && row.sourceKind == "NOTIFY_ALL") ||
-            (sourceFilter == "PSTN" && row.sourceKind == "PSTN_CALL") ||
-            (sourceFilter == "VOIP" && row.sourceKind == "VOIP_CALL")
-        val verdictOk = verdictFilter == "ALL" || row.gate == verdictFilter
-        val flagOk = !flaggedOnly || row.flagged
-        feedOk && sourceOk && verdictOk && flagOk
-    }
+    val visible = com.squeezecoin.pandorashield.data.ReceiptFeed.visible(
+        rows,
+        showAll = showAll,
+        sourceFilter = sourceFilter,
+        verdictFilter = verdictFilter,
+        flaggedOnly = flaggedOnly,
+    )
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(if (showAll) "All Feed" else "Flagged feed", color = Lemon, fontWeight = FontWeight.Bold)
@@ -674,22 +757,27 @@ private fun ReceiptsScreen(vm: ShieldViewModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (visible.isEmpty()) Text("No receipts yet.", color = Mute)
-            visible.forEach { ReceiptRow(it) }
+            visible.forEach { ReceiptRow(it, onOpen = { onOpen(it) }) }
         }
     }
 }
 
 @Composable
-private fun ReceiptRow(row: ReceiptEntity) {
+private fun ReceiptRow(row: ReceiptEntity, onOpen: () -> Unit = {}) {
     val color = when (row.gate) {
         "BLOCK" -> BlockRed
         "HOLD", "INCOMPLETE" -> HoldAmber
+        "CLEAR" -> Mute
         "ISSUER" -> Color(0xFF3D7EFF)
         else -> PassGreen
     }
     val time = SimpleDateFormat("MMM d HH:mm", Locale.US).format(Date(row.createdAt))
     var open by remember { mutableStateOf(false) }
-    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(12.dp)) {
+    Card(
+        Modifier.clickable(onClick = onOpen),
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(12.dp),
+    ) {
         Column(Modifier.padding(12.dp)) {
             val badge = when (row.sourceKind) {
                 "PSTN_CALL" -> "TELECOM · CAN BLOCK"
@@ -697,6 +785,11 @@ private fun ReceiptRow(row: ReceiptEntity) {
                 else -> row.sourceKind
             }
             Text("${row.gate} · ${row.pandoraVerdict} · $badge", color = color, fontWeight = FontWeight.Bold)
+            if (row.sourceKind == "VOIP_CALL" || row.sourceKind == "PSTN_CALL" || row.kind == "CALL") {
+                HomeStats.trustScope(row)?.let { scope ->
+                    Text(scope, color = PassGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             Text(row.subject, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             Text(row.reason, fontSize = 13.sp, maxLines = 3)
             Text("$time · ${row.receiptId} · ${row.hash.take(16)}…", color = Mute, fontSize = 11.sp)
@@ -752,15 +845,35 @@ private fun SettingsScreen(
     onCallRole: () -> Unit,
     onVpn: () -> Unit,
     onOverlay: () -> Unit,
+    onReportBug: () -> Unit = {},
 ) {
     val s by vm.settings.collectAsState()
+    val context = LocalContext.current
+    val contactsGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+        context,
+        android.Manifest.permission.READ_CONTACTS,
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Settings", color = Lemon, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        TextButton(onClick = onReportBug) { Text("🐞 Report a bug", color = Lemon) }
+        Text(
+            if (contactsGranted) "Contacts permission: granted" else "Contacts permission: not granted",
+            color = if (contactsGranted) PassGreen else HoldAmber,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (!contactsGranted) {
+            TextButton(onClick = onRequestContacts) { Text("Grant contacts permission", color = Lemon) }
+        }
         Toggle("DNS shield layer", s.dnsShield, vm::setDns)
         Toggle("Link scanner", s.linkScanner, vm::setLinks)
         Toggle("Call screening", s.callScreen, vm::setCalls)
         Toggle("VoIP call warnings", s.voipWarnings, vm::setVoip)
+        Toggle("Match VoIP names to contacts", s.matchVoipNames) {
+            vm.setMatchVoipNames(it)
+            if (it) onRequestContacts()
+        }
         Text("WhatsApp, Telegram, Signal, Google Voice, and Messenger calls never reach Android call screening. Pandora can warn before you answer, and it cannot block those calls.", color = Mute, fontSize = 12.sp)
+        TrustedHandlesEditor(vm)
         Toggle("CA / wallet check", s.caCheck, vm::setCa)
         Toggle("Block with NXDOMAIN (off = 0.0.0.0)", s.nxdomain, vm::setNxdomain)
         Toggle("Clipboard check in foreground", s.clipboardCheck, vm::setClipboard)
@@ -771,6 +884,21 @@ private fun SettingsScreen(
         }
         Toggle("Paid CoinGecko Pro (off by default)", s.paidCoinGecko, vm::setPaidCg)
         Toggle("Paid Pandora MCP scans (off by default)", s.paidPandoraMcp, vm::setPaidMcp)
+        var safeKey by remember { mutableStateOf(s.safeBrowsingKey) }
+        OutlinedTextField(
+            value = safeKey,
+            onValueChange = {
+                safeKey = it
+                vm.setSafeBrowsingKey(it)
+            },
+            label = { Text("Google Safe Browsing API key") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            if (s.safeBrowsingKey.isBlank()) "Safe Browsing not configured" else "Safe Browsing key saved on this device",
+            color = Mute,
+            fontSize = 12.sp,
+        )
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = onNotifAccess) { Text("Open notification access", color = Lemon) }
         TextButton(onClick = onOverlay) { Text("Allow display over other apps", color = Lemon) }
@@ -784,7 +912,7 @@ private fun SettingsScreen(
     }
 }
 
-private fun screenScrollPadding() = PaddingValues(
+internal fun screenScrollPadding() = PaddingValues(
     start = 16.dp,
     top = 16.dp,
     end = 16.dp,
@@ -857,5 +985,153 @@ private fun OnboardingScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeStatListScreen(
+    kind: HomeStatKind,
+    rows: List<ReceiptEntity>,
+    onBack: () -> Unit,
+    onOpen: (ReceiptEntity) -> Unit,
+    onTrust: (String, String) -> Unit = { _, _ -> },
+) {
+    Column(Modifier.fillMaxSize().padding(screenScrollPadding())) {
+        TextButton(onClick = onBack) { Text("Back", color = Lemon) }
+        Text(HomeStats.title(kind), color = Lemon, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Text("${rows.size} counted", color = Mute, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (rows.isEmpty()) Text(HomeStats.emptyState(kind), color = Mute)
+            rows.forEach { row ->
+                HomeStatRow(kind, row, onOpen = { onOpen(row) }, onTrust = onTrust)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeStatRow(
+    kind: HomeStatKind,
+    row: ReceiptEntity,
+    onOpen: () -> Unit,
+    onTrust: (String, String) -> Unit = { _, _ -> },
+) {
+    val time = SimpleDateFormat("MMM d HH:mm", Locale.US).format(Date(row.createdAt))
+    val verdictColor = when (row.gate) {
+        "BLOCK" -> BlockRed
+        "HOLD", "INCOMPLETE" -> HoldAmber
+        "CLEAR" -> Mute
+        else -> PassGreen
+    }
+    Card(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen),
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            when (kind) {
+                HomeStatKind.LINKS -> {
+                    Text(row.subject, color = Cream, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                    Text("${HomeStats.sourceApp(row)} · ${HomeStats.linkSender(row)} · $time", color = Mute, fontSize = 12.sp)
+                    val linkColor = when (HomeStats.linkVerdict(row)) {
+                        "Scam-Blocked" -> BlockRed
+                        "Suspicious" -> HoldAmber
+                        "Not verified yet", "No red flags found" -> Mute
+                        else -> PassGreen
+                    }
+                    Text(HomeStats.linkVerdict(row), color = linkColor, fontWeight = FontWeight.Bold)
+                    Text(HomeStats.linkWhy(row), color = Mute, fontSize = 12.sp)
+                }
+                HomeStatKind.NOTIFICATIONS -> {
+                    Text(HomeStats.sourceApp(row), color = Cream, fontWeight = FontWeight.SemiBold)
+                    Text(row.subject, color = Mute, fontSize = 12.sp)
+                    Text(row.reason, color = Mute, fontSize = 12.sp)
+                    Text("$time · ${row.reason}", color = verdictColor, fontSize = 12.sp)
+                }
+                HomeStatKind.CALLS -> {
+                    Text(HomeStats.callBadge(row), color = Lemon, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    HomeStats.trustScope(row)?.let { scope ->
+                        Text(scope, color = PassGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (row.sourceKind == "VOIP_CALL") {
+                        Text(HomeStats.sourceApp(row), color = Mute, fontSize = 12.sp)
+                    }
+                    Text(HomeStats.callWho(row), color = Cream, fontWeight = FontWeight.SemiBold)
+                    val label = HomeStats.callLabel(row)
+                    Text(
+                        label,
+                        color = when (label) {
+                            "Not trusted" -> BlockRed
+                            "Old build row" -> Mute
+                            else -> PassGreen
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(HomeStats.callMatchReason(row), color = Mute, fontSize = 12.sp)
+                    Text(time, color = Mute, fontSize = 12.sp)
+                    if (row.sourceKind == "VOIP_CALL" && !row.packageName.isNullOrBlank()) {
+                        TextButton(onClick = { onTrust(row.packageName!!, row.subject) }) {
+                            Text("Trust this caller", color = Lemon)
+                        }
+                    }
+                }
+                HomeStatKind.DOMAINS -> {
+                    Text(row.subject, color = Cream, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                    Text("$time · ${row.gate}", color = verdictColor, fontSize = 12.sp)
+                }
+                HomeStatKind.CAS -> {
+                    Text(row.subject, color = Cream, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                    Text("$time · ${row.gate}", color = verdictColor, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrustedHandlesEditor(vm: ShieldViewModel) {
+    val handles by vm.trustedCallers.collectAsState()
+    var draft by remember { mutableStateOf("") }
+    Text("Trusted handles", color = Lemon, fontWeight = FontWeight.SemiBold)
+    Text("Add package|name, for example org.telegram.messenger|Squeeze Coin. Trust this caller on a receipt uses the same list.", color = Mute, fontSize = 12.sp)
+    OutlinedTextField(
+        value = draft,
+        onValueChange = { draft = it },
+        label = { Text("package|handle") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    TextButton(onClick = {
+        vm.addTrustedHandle(draft)
+        draft = ""
+    }) { Text("Add trusted handle", color = Lemon) }
+    handles.sorted().forEach { key ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(key, color = Cream, fontSize = 12.sp)
+            TextButton(onClick = { vm.removeTrustedHandle(key) }) { Text("Remove", color = Lemon) }
+        }
+    }
+}
+
+@Composable
+private fun ReceiptDetailScreen(row: ReceiptEntity, onBack: () -> Unit, onReport: () -> Unit = {}) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(screenScrollPadding()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("Back", color = Lemon) }
+        Text("Receipt", color = Lemon, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        ReceiptRow(row)
+        if (row.kind == "CALL" || row.sourceKind == "VOIP_CALL" || row.sourceKind == "PSTN_CALL") {
+            Text(HomeStats.callBadge(row), color = Lemon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(HomeStats.callMatchReason(row), color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(row.reason, color = Cream, fontSize = 13.sp)
+        Text(row.hash, color = Mute, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+        Text(row.json, color = Mute, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+        TextButton(onClick = onReport) { Text("Report wrong verdict", color = Lemon) }
     }
 }
