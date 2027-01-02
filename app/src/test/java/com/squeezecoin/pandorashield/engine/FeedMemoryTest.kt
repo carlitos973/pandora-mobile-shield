@@ -32,6 +32,7 @@ class FeedMemoryTest {
                 engine.verify("https://host-$index.example/login")
             }
         }.awaitAll()
+        System.gc()
         val growth = usedMemory() - before
 
         assertThat(lookup.feedParseCount()).isEqualTo(1)
