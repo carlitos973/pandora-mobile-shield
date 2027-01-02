@@ -109,7 +109,7 @@ internal class DelayedCountingLookup(
 
     override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
     override suspend fun rdap(host: String) = RdapAnswer(ageDays, "Registrar", false, "registered $ageDays days ago")
-    override suspend fun tls(host: String) = TlsAnswer("Google Trust Services", "2024", false, "cert Google Trust Services")
+    override suspend fun tls(host: String) = TlsAnswer("Google Trust Services", "2024", false, "cert Google Trust Services", certAgeDays = 400)
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
         SafeBrowsingAnswer(false, "Safe Browsing not configured", skipped = true)

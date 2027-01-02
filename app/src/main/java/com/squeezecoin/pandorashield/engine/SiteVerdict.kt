@@ -24,7 +24,14 @@ data class SiteCheck(
 data class DnsAnswer(val resolved: Boolean, val nxdomain: Boolean, val detail: String, val failed: Boolean = false)
 data class RedirectAnswer(val chain: List<String>, val finalUrl: String, val failed: Boolean, val detail: String)
 data class RdapAnswer(val ageDays: Int?, val registrar: String?, val failed: Boolean, val detail: String)
-data class TlsAnswer(val issuer: String?, val issued: String?, val failed: Boolean, val detail: String)
+data class TlsAnswer(
+    val issuer: String?,
+    val issued: String?,
+    val failed: Boolean,
+    val detail: String,
+    val certAgeDays: Int? = null,
+    val firstSeenDays: Int? = null,
+)
 data class ListAnswer(val hit: String?, val checked: Boolean, val detail: String)
 data class SafeBrowsingAnswer(val hit: Boolean, val detail: String, val skipped: Boolean = false)
 
@@ -36,6 +43,8 @@ data class SiteReport(
     val checks: List<SiteCheck>,
     val chain: List<String>,
     val why: String = "",
+    val rulesetVersion: String = SiteVerdictEngine.RULESET_VERSION,
+    val listVersion: String = "none",
 ) {
     fun gate(): GateVerdict = when (label) {
         SiteLabel.SCAM_BLOCKED -> GateVerdict.BLOCK
@@ -62,7 +71,12 @@ data class SiteReport(
             append(check.name)
             append(": ")
             append(check.detail)
+            append(if (check.passed) " [pass]" else " [flag]")
         }
+        append(" · ruleset ")
+        append(rulesetVersion)
+        append(" · lists ")
+        append(listVersion)
     }
 }
 
@@ -73,6 +87,8 @@ interface SiteLookup {
     suspend fun tls(host: String): TlsAnswer
     suspend fun lists(host: String): ListAnswer
     suspend fun safeBrowsing(url: String, apiKey: String?): SafeBrowsingAnswer
+    suspend fun page(url: String): PageAnswer = PageAnswer("", "", false, "page read")
+    fun listVersion(): String = "test"
     suspend fun refreshFeeds() {}
     fun feedsReady(): Boolean = true
     suspend fun awaitFeedReady() {}
@@ -87,9 +103,9 @@ class SiteVerdictEngine(
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val dnsTimeoutMs: Long = 2_000,
     private val redirectTimeoutMs: Long = 3_000,
-    private val rdapTimeoutMs: Long = 3_000,
+    private val rdapTimeoutMs: Long = 6_000,
     private val tlsTimeoutMs: Long = 3_000,
-    private val verdictTimeoutMs: Long = 8_000,
+    private val verdictTimeoutMs: Long = 14_000,
 ) {
     private val cache = ConcurrentHashMap<String, Pair<Long, SiteReport>>()
     private val inflight = ConcurrentHashMap<String, Deferred<SiteReport>>()
@@ -106,7 +122,9 @@ class SiteVerdictEngine(
 
     fun dropLoadingCache() {
         cache.entries.removeIf { entry ->
-            entry.value.second.why.contains("feeds loading") || entry.value.second.label == SiteLabel.NOT_VERIFIED
+            entry.value.second.why.contains("feeds loading") ||
+                entry.value.second.label == SiteLabel.NOT_VERIFIED ||
+                entry.value.second.why.contains("retry queued")
         }
     }
 
@@ -130,7 +148,8 @@ class SiteVerdictEngine(
                 cached.second.label == SiteLabel.NOT_VERIFIED ||
                     cached.second.why.contains("feeds loading") ||
                     cached.second.why.contains("retry queued") ||
-                    cached.second.why.contains("destination not resolved")
+                    cached.second.why.contains("destination not resolved") ||
+                    cached.second.why.contains("lookup failed")
                 )
             if (sameUrl && !stale) return cached.second.copy(url = url)
             cache.remove(key)
@@ -155,10 +174,14 @@ class SiteVerdictEngine(
                             com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "verify failed host=$host ${error.javaClass.simpleName}: ${error.message}")
                             val brand = lookalikeBrand(url, host)
                             if (brand != null) copycatReport(url, host, brand, listed = null)
-                            else unverified(url, host, "Not verified yet")
+                            else unverified(url, host, "HOLD · lookup failed")
                         }
                     }
-                    if (report.why.contains("destination not resolved") || report.label == SiteLabel.NOT_VERIFIED) {
+                    if (report.why.contains("destination not resolved") ||
+                        report.label == SiteLabel.NOT_VERIFIED ||
+                        report.why.contains("retry queued") ||
+                        report.why.contains("lookup failed")
+                    ) {
                         cache.remove(key)
                     } else if (!report.why.contains("feeds loading")) {
                         cache[key] = nowMs() to report
@@ -217,6 +240,7 @@ class SiteVerdictEngine(
                     }
                     val key = safeBrowsingKey()?.takeIf { it.isNotBlank() }
                     partial.safe = timed("Safe Browsing", host, tlsTimeoutMs) { lookup.safeBrowsing(finalUrl, key) }
+                    partial.page = timed("page", host, 3_500) { lookup.page(finalUrl) }
                 }
             }
         } catch (timeout: TimeoutCancellationException) {
@@ -233,7 +257,17 @@ class SiteVerdictEngine(
         val tls = partial.tls ?: TlsAnswer(null, null, true, "TLS timeout")
         val lists = partial.lists ?: ListAnswer(null, false, if (lookup.feedsReady()) "list timeout" else "feeds still loading, retry scheduled")
         val safe = partial.safe ?: SafeBrowsingAnswer(false, "Safe Browsing timeout")
-        val lookalikeOf = copycat ?: lookalikeBrand(finalUrl, host) ?: lookalikeBrand(startUrl, startHost)
+        val impersonation = OfficialBrands.impersonation(host) ?: OfficialBrands.impersonation(startHost)
+        val lookalikeOf = impersonation ?: copycat ?: lookalikeBrand(finalUrl, host) ?: lookalikeBrand(startUrl, startHost)
+        val page = partial.page
+        val pageHtml = page?.text.orEmpty()
+        val pageFailed = page == null || (page.failed && !page.skipped)
+        val walletPage = page != null && !page.failed && !page.skipped && PageClaim.walletDrainPage(pageHtml, host, lookalikeOf)
+        val claimHost = CLAIM_HOST.containsMatchIn(host) || CLAIM_HOST.containsMatchIn(startHost)
+        val ageUnknown = rdap.failed || rdap.ageDays == null
+        val certAgeUnknown = !tls.failed && tls.certAgeDays == null && tls.firstSeenDays == null
+        val certYoung = (tls.certAgeDays != null && tls.certAgeDays < 7) || (tls.firstSeenDays != null && tls.firstSeenDays < 7)
+        val sharedHost = SharedHosts.matches(host) || SharedHosts.matches(startHost)
         val redirector = isRedirector(startUrl)
         val destinationOpen = redirector && host == startHost
         val telegramLogin = isTelegramLogin(startUrl)
@@ -242,8 +276,14 @@ class SiteVerdictEngine(
             SiteCheck("lookalike", lookalikeOf == null, lookalikeOf?.let { "Copycat of $it" } ?: "no lookalike"),
             SiteCheck("redirects", !redirects.failed, redirects.detail),
             SiteCheck("DNS", dns.resolved && !dns.nxdomain, dns.detail),
-            SiteCheck("domain age", !rdap.failed && rdap.ageDays != null, rdap.detail),
-            SiteCheck("cert", !tls.failed, tls.detail),
+            SiteCheck("domain age", !ageUnknown && (rdap.ageDays ?: 0) >= 30, if (ageUnknown) "domain age unknown" else rdap.detail),
+            SiteCheck("cert", !tls.failed && !certYoung, tls.detail),
+            SiteCheck("impersonation", lookalikeOf == null, lookalikeOf?.let { "impersonates $it" } ?: "no brand impersonation"),
+            SiteCheck("page", !walletPage && !pageFailed, when {
+                walletPage -> "wallet-connect claim page on a non-official domain"
+                pageFailed -> page?.detail ?: "page fetch failed"
+                else -> page?.detail ?: "page skipped"
+            }),
             SiteCheck("lists", lists.checked && lists.hit == null, lists.detail),
             SiteCheck("Safe Browsing", safe.skipped || !safe.hit, safe.detail),
         )
@@ -257,27 +297,48 @@ class SiteVerdictEngine(
         val networkAllFailed = dns.failed && redirects.failed && rdap.failed && tls.failed
         val allowlisted = SiteAllowlist.matches(host)
         val young = rdap.ageDays != null && rdap.ageDays < 30
+        val veryYoung = rdap.ageDays != null && rdap.ageDays < 7
         val badRedirect = redirects.chain.size > 5 || redirects.detail.contains("more than 5 redirects")
         val listHit = lists.hit != null || safe.hit
         val tlsAnomaly = !networkAllFailed && tls.failed && !tls.detail.contains("timeout", ignoreCase = true) && partial.tls != null
         val dnsUnknown = dns.failed && !dns.nxdomain
         val tlsUnknown = partial.tls == null || tls.detail.contains("timeout", ignoreCase = true)
-        // Suspicious only when a check found a real signal. A clean unlisted host is neutral.
+        val official = OfficialBrands.official(host) || SiteAllowlist.matches(host)
+        // A failed age lookup is never treated as clean. Official domains still need a known age.
         val judged = when {
             listHit -> SiteLabel.SCAM_BLOCKED
+            walletPage || (lookalikeOf != null && veryYoung) -> SiteLabel.SCAM_BLOCKED
             lookalikeOf != null && young -> SiteLabel.SCAM_BLOCKED
-            lookalikeOf != null || young || badRedirect || dns.nxdomain || tlsAnomaly || punycode -> SiteLabel.SUSPICIOUS
-            !lists.checked || networkAllFailed || dnsUnknown || tlsUnknown -> SiteLabel.NOT_VERIFIED
-            telegramLogin -> SiteLabel.LEGIT
-            destinationOpen || (redirector && redirects.failed) -> SiteLabel.NOT_VERIFIED
-            allowlisted && dns.resolved && !tls.failed -> SiteLabel.LEGIT
+            lookalikeOf != null || young || certYoung || claimHost || badRedirect || dns.nxdomain || tlsAnomaly || punycode || sharedHost -> SiteLabel.SUSPICIOUS
+            ageUnknown || certAgeUnknown || pageFailed || !lists.checked || dns.failed || tls.failed || redirects.failed || dnsUnknown || tlsUnknown || networkAllFailed -> SiteLabel.SUSPICIOUS
+            destinationOpen -> SiteLabel.SUSPICIOUS
+            (allowlisted || official) && dns.resolved && !tls.failed -> SiteLabel.LEGIT
             dns.resolved && !tls.failed -> SiteLabel.NO_RED_FLAGS
-            else -> SiteLabel.NOT_VERIFIED
+            else -> SiteLabel.SUSPICIOUS
         }
-        val label = if (lookalikeOf != null && judged == SiteLabel.NOT_VERIFIED) SiteLabel.SUSPICIOUS else judged
-        val why = whyLine(label, rdap, lists, dns, tls, lookalikeOf, allowlisted, redirector, destinationOpen || expansionFailed, telegramLogin, punycode, badRedirect)
+        val label = judged
+        val why = buildString {
+            append(whyLine(label, rdap, lists, dns, tls, lookalikeOf, allowlisted, redirector, destinationOpen || expansionFailed, telegramLogin, punycode, badRedirect))
+            if (certYoung) append(" · cert issued under 7 days")
+            if (certAgeUnknown) append(" · cert age unknown")
+            if (sharedHost) append(" · shared host, tenant age unknown")
+            if (walletPage) append(" · wallet-connect claim page")
+            if (claimHost) append(" · claim wording in hostname")
+            if (lookalikeOf != null) append(" · impersonates ").append(lookalikeOf)
+            if (pageFailed) append(" · ").append(page?.detail ?: "page fetch failed")
+            if (!lists.checked) append(" · ").append(lists.detail)
+            if (dns.failed) append(" · ").append(dns.detail)
+            if (tls.failed) append(" · ").append(tls.detail.ifBlank { "cert lookup failed" })
+            if (redirects.failed) append(" · ").append(redirects.detail)
+            if (label == SiteLabel.SUSPICIOUS && (
+                    ageUnknown || pageFailed || !lists.checked || dns.failed || tls.failed || redirects.failed
+                    )
+            ) {
+                append(" · HOLD · retry queued")
+            }
+        }
         val chain = if (expansionFailed) listOf(startUrl) else redirects.chain.ifEmpty { listOf(startUrl) }
-        SiteReport(startUrl, finalUrl, host, label, checks, chain, why)
+        SiteReport(startUrl, finalUrl, host, label, checks, chain, why, RULESET_VERSION, lookup.listVersion())
     }
 
     private fun copycatReport(url: String, host: String, copycat: String, listed: String?): SiteReport {
@@ -330,27 +391,45 @@ class SiteVerdictEngine(
             parts += if (days >= 365) "Domain ${days / 365} yrs old" else "registered $days days ago"
         }
         if (lists.hit != null) parts += "scam-list hit ${lists.hit}"
+        else if (lists.checked && lists.detail.contains("whitelist")) parts += lists.detail
         else if (lists.checked) parts += "no scam-list hits"
         else parts += lists.detail
         if (dns.nxdomain) parts += "NXDOMAIN"
         else if (dns.resolved) parts += "DNS ok"
         else parts += dns.detail
+        if (rdap.failed || rdap.ageDays == null) parts += "domain age unknown"
         if (tls.failed && label == SiteLabel.SUSPICIOUS) parts += tls.detail.ifBlank { "TLS anomaly" }
-        else if (tls.issuer != null) parts += "cert OK"
+        else if (tls.certAgeDays != null && tls.certAgeDays < 7) parts += "cert issued ${tls.certAgeDays} days ago"
+        else if (tls.issuer != null && tls.certAgeDays != null) parts += "cert OK · ${tls.detail}"
+        else if (!tls.failed) parts += "cert age unknown"
         if (badRedirect) parts += "risky redirect chain"
-        if (label == SiteLabel.NOT_VERIFIED && lookalikeOf == null) parts += "Not verified yet · retry queued"
+        if (label == SiteLabel.NOT_VERIFIED && lookalikeOf == null) parts += "HOLD · lookup failed · retry queued"
         if (parts.isEmpty()) parts += label.name
         return parts.joinToString(" · ")
     }
 
     private fun lookalikeBrand(url: String, host: String): String? {
         SiteAllowlist.lookalikeOf(host)?.let { return it }
+        DomainMatcher.heuristic(host)?.let { return it }
         val fromUrl = Extractor.coalesceHost(url)
-        if (fromUrl.isNotBlank()) SiteAllowlist.lookalikeOf(fromUrl)?.let { return it }
+        if (fromUrl.isNotBlank()) {
+            SiteAllowlist.lookalikeOf(fromUrl)?.let { return it }
+            DomainMatcher.heuristic(fromUrl)?.let { return it }
+        }
         return SiteAllowlist.lookalikeOf(Extractor.normalizeHost(host))
     }
 
     private suspend fun <T> timed(check: String, host: String, timeoutMs: Long, block: suspend () -> T): T? {
+        var last: T? = null
+        repeat(2) { attempt ->
+            last = timedOnce(check, host, timeoutMs, block)
+            if (last != null) return last
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "retry host=$host check=$check attempt=${attempt + 1}")
+        }
+        return last
+    }
+
+    private suspend fun <T> timedOnce(check: String, host: String, timeoutMs: Long, block: suspend () -> T): T? {
         val started = nowMs()
         return try {
             val value = withTimeout(timeoutMs) { block() }
@@ -387,19 +466,23 @@ class SiteVerdictEngine(
         @Volatile var tls: TlsAnswer? = null
         @Volatile var lists: ListAnswer? = null
         @Volatile var safe: SafeBrowsingAnswer? = null
+        @Volatile var page: PageAnswer? = null
     }
 
     private fun unverified(url: String, host: String, detail: String) = SiteReport(
         url = url,
         finalUrl = url,
         host = host,
-        label = SiteLabel.NOT_VERIFIED,
+        label = SiteLabel.SUSPICIOUS,
         checks = listOf(SiteCheck("lookup", false, detail)),
         chain = listOf(url),
-        why = "Not verified yet · retry queued",
+        why = "HOLD · lookup failed · retry queued · $detail",
+        rulesetVersion = RULESET_VERSION,
     )
 
     companion object {
+        private val CLAIM_HOST = Regex("airdrop|checker|claim|allocation|eligibility|rewards|genesis|wallet-connect|connect-wallet")
+        const val RULESET_VERSION = "2027-01-02.2"
         const val CACHE_MS = 24 * 60 * 60 * 1000L
         const val SHORTENER_CACHE_MS = 15 * 60 * 1000L
 
@@ -409,10 +492,11 @@ class SiteVerdictEngine(
                 url = url,
                 finalUrl = url,
                 host = host,
-                label = SiteLabel.NOT_VERIFIED,
-                checks = listOf(SiteCheck("lookup", false, "Not verified yet · retry queued")),
+                label = SiteLabel.SUSPICIOUS,
+                checks = listOf(SiteCheck("lookup", false, "HOLD · lookup failed · retry queued")),
                 chain = listOf(url),
-                why = "Not verified yet · retry queued",
+                why = "HOLD · lookup failed · retry queued",
+                rulesetVersion = RULESET_VERSION,
             )
         }
     }

@@ -80,12 +80,12 @@ object CellularScreening {
                 ),
             ),
         )
-        val trusted = gate == GateVerdict.PASS
+        val trusted = gate == GateVerdict.PASS && name != null
         return CellularJudgement(
             number = number,
             contactName = name,
             trusted = trusted,
-            quiet = trusted && name != null,
+            quiet = trusted,
             result = result,
         )
     }

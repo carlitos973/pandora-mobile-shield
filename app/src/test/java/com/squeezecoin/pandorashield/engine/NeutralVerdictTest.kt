@@ -20,6 +20,10 @@ class NeutralVerdictTest {
             assertThat(report.why).doesNotContain("Copycat")
             assertThat(report.label).isNotEqualTo(SiteLabel.SUSPICIOUS)
         }
+        val failedAge = SiteVerdictEngine(CleanLookup(rdapFailed = true)).verify("https://un.org/path")
+        assertThat(failedAge.label).isEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(failedAge.gate()).isEqualTo(GateVerdict.HOLD)
+        assertThat(failedAge.why).contains("domain age unknown")
     }
 
     @Test
@@ -71,10 +75,11 @@ class NeutralVerdictTest {
         val openTwitter = unresolved.verify("https://t.co/still-open")
         val openYoutube = unresolved.verify("https://youtu.be/still-open")
         assertThat(openTwitter.label).isEqualTo(openYoutube.label)
-        assertThat(openTwitter.label).isEqualTo(SiteLabel.NOT_VERIFIED)
+        assertThat(openTwitter.label).isEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(openTwitter.gate()).isEqualTo(GateVerdict.HOLD)
         assertThat(openTwitter.why).contains("destination not resolved")
         assertThat(openYoutube.why).contains("destination not resolved")
-        assertThat(openTwitter.label).isNotEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(openTwitter.why).contains("destination not resolved")
         assertThat(openTwitter.why).doesNotContain("un.org")
 
         val copycatHop = SiteVerdictEngine(
@@ -129,6 +134,7 @@ private class CleanLookup(
     private val chainSize: Int = 1,
     private val tlsFailed: Boolean = false,
     private val finalByHost: Map<String, String> = emptyMap(),
+    private val rdapFailed: Boolean = false,
 ) : SiteLookup {
     override suspend fun dns(host: String) =
         if (nxdomain) DnsAnswer(false, true, "NXDOMAIN") else DnsAnswer(true, false, "resolved")
@@ -144,9 +150,11 @@ private class CleanLookup(
         return RedirectAnswer(listOf(url), url, false, url)
     }
 
-    override suspend fun rdap(host: String) = RdapAnswer(ageDays, "Registrar", ageDays == null, "registered $ageDays days ago")
+    override suspend fun rdap(host: String) =
+        if (rdapFailed) RdapAnswer(null, null, true, "RDAP failed")
+        else RdapAnswer(ageDays, "Registrar", ageDays == null, "registered $ageDays days ago")
     override suspend fun tls(host: String) =
-        if (tlsFailed) TlsAnswer(null, null, true, "TLS failed") else TlsAnswer("Test CA", "2020", false, "cert")
+        if (tlsFailed) TlsAnswer(null, null, true, "TLS failed") else TlsAnswer("Test CA", "2020", false, "cert", certAgeDays = 400)
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
         SafeBrowsingAnswer(false, "Safe Browsing not configured", skipped = true)

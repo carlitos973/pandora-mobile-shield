@@ -29,6 +29,13 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
+    private val feedHttp = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
 
     @Volatile private var listHosts: Set<String> = emptySet()
     @Volatile private var blockedIndex: ExactHostIndex? = null
@@ -76,24 +83,24 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     }
 
     override suspend fun rdap(host: String): RdapAnswer = withContext(Dispatchers.IO) {
-        val body = get("https://rdap.org/domain/$host", "application/rdap+json")
-            ?: return@withContext RdapAnswer(null, null, true, "RDAP failed")
-        try {
-            val json = JSONObject(body)
-            val registrar = json.optJSONArray("entities")?.optJSONObject(0)?.optString("handle")
-            val events = json.optJSONArray("events") ?: JSONArray()
-            var registered: Instant? = null
-            for (i in 0 until events.length()) {
-                val event = events.getJSONObject(i)
-                if (event.optString("eventAction") == "registration") {
-                    registered = Instant.parse(event.getString("eventDate"))
-                }
-            }
-            val age = registered?.let { ChronoUnit.DAYS.between(it, Instant.now()).toInt() }
-            RdapAnswer(age, registrar, age == null, if (age == null) "RDAP age missing" else "registered $age days ago · ${registrar ?: "unknown registrar"}")
-        } catch (error: Exception) {
-            RdapAnswer(null, null, true, error.message ?: "RDAP parse failed")
+        val registrable = registrableDomain(host)
+        parseRdap(getFollow("https://rdap.org/domain/$registrable", "application/rdap+json"))?.let { return@withContext it }
+        val bootstrap = registryRdapBase(registrable)
+        if (bootstrap != null) {
+            parseRdap(getFollow("${bootstrap.trimEnd('/')}/domain/$registrable", "application/rdap+json"))?.let { return@withContext it }
         }
+        parseRdap(getFollow("https://rdap.identitydigital.services/rdap/domain/$registrable", "application/rdap+json"))?.let { return@withContext it }
+        whoisAge(registrable)?.let { return@withContext it }
+        RdapAnswer(null, null, true, "domain age unknown")
+    }
+
+    override fun listVersion(): String = "feeds@$listLoadedAt blocked=$blockedCount"
+
+    override suspend fun page(url: String): PageAnswer = withContext(Dispatchers.IO) {
+        val html = getCapped(url, 180_000, 3_000)
+            ?: return@withContext PageAnswer("", "", true, "page fetch failed")
+        PageAnswer(PageClaim.title(html), PageClaim.visibleText(html).take(4_000), false, "page read")
+            .let { it.copy(text = html.take(180_000)) }
     }
 
     override suspend fun tls(host: String): TlsAnswer = withContext(Dispatchers.IO) {
@@ -105,7 +112,20 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             val cert = conn.serverCertificates.firstOrNull() as? X509Certificate
             conn.disconnect()
             if (cert == null) TlsAnswer(null, null, true, "no certificate")
-            else TlsAnswer(cert.issuerX500Principal.name, cert.notBefore.toInstant().toString(), false, "issuer ${cert.issuerX500Principal.name} · issued ${cert.notBefore}")
+            else {
+                val issued = cert.notBefore.toInstant()
+                val certAge = ChronoUnit.DAYS.between(issued, Instant.now()).toInt()
+                val firstSeen = crtShFirstSeenDays(host)
+                TlsAnswer(
+                    cert.issuerX500Principal.name,
+                    issued.toString(),
+                    false,
+                    "issuer ${cert.issuerX500Principal.name} · issued ${cert.notBefore} · cert age $certAge days" +
+                        (firstSeen?.let { " · crt.sh first seen $it days ago" } ?: ""),
+                    certAgeDays = certAge,
+                    firstSeenDays = firstSeen,
+                )
+            }
         } catch (error: Exception) {
             TlsAnswer(null, null, true, error.message ?: "TLS failed")
         }
@@ -150,11 +170,17 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         }
         feedMutex.withLock { loadCachedFeedsLocked() }
         if (!listsReady) return@withContext ListAnswer(null, false, FEEDS_STILL_LOADING)
-        if (whitelist.any { host == it || host.endsWith(".$it") }) {
-            return@withContext ListAnswer(null, true, "MetaMask whitelist")
-        }
         val hit = blockedIndex?.listed(host) ?: listHosts.firstOrNull { listed(host, it) }
-        ListAnswer(hit, true, if (hit == null) "no list hit" else "listed on $hit")
+        if (hit != null) return@withContext ListAnswer(hit, true, "listed on $hit")
+        val shared = SharedHosts.matches(host)
+        val white = whitelist.any { entry ->
+            host == entry || (!shared && !SharedHosts.matches(entry) && host.endsWith(".$entry"))
+        }
+        if (white) return@withContext ListAnswer(null, true, "MetaMask whitelist")
+        if (unavailableFeedNames.isNotEmpty()) {
+            return@withContext ListAnswer(null, false, "feed incomplete: ${unavailableFeedNames.sorted().joinToString()}")
+        }
+        ListAnswer(null, true, "no list hit")
     }
 
     override suspend fun safeBrowsing(url: String, apiKey: String?): SafeBrowsingAnswer = withContext(Dispatchers.IO) {
@@ -380,21 +406,29 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
 
     private fun hop(url: String): String? {
         return try {
-            val request = Request.Builder().url(url).head().build()
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", BROWSER_UA)
+                .get()
+                .build()
             http.newCall(request).execute().use { response ->
-                if (response.code in 300..399) response.header("Location")?.let { resolve(url, it) } else null
+                if (response.code in 300..399) return response.header("Location")?.let { resolve(url, it) }
+                val body = response.body?.string().orEmpty().take(80_000)
+                htmlRedirect(url, body)
             }
-        } catch (_: Exception) {
-            try {
-                val request = Request.Builder().url(url).get().build()
-                http.newCall(request).execute().use { response ->
-                    if (response.code in 300..399) response.header("Location")?.let { resolve(url, it) } else null
-                }
-            } catch (error: Exception) {
-                com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "redirect failed url=$url ${error.message}")
-                null
-            }
+        } catch (error: Exception) {
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "redirect failed url=$url ${error.message}")
+            null
         }
+    }
+
+    private fun htmlRedirect(base: String, html: String): String? {
+        val meta = Regex("""(?is)<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*url=([^"'>\s]+)""")
+            .find(html)?.groupValues?.get(1)
+        val js = Regex("""(?is)(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']""")
+            .find(html)?.groupValues?.get(1)
+        val next = meta ?: js ?: return null
+        return resolve(base, next.trim())
     }
 
     private fun resolve(base: String, location: String): String =
@@ -410,23 +444,167 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     }
 
     private fun downloadTo(url: String, file: java.io.File): Boolean {
-        return try {
-            val request = Request.Builder().url(url).header("Accept", "*/*").get().build()
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return false
-                val body = response.body ?: return false
-                file.outputStream().use { output -> body.byteStream().copyTo(output) }
-                true
+        val body = getFollow(url, "*/*", feedHttp) ?: return false
+        file.writeText(body)
+        return true
+    }
+
+    /** Follow https redirects only, at most 5 hops. A non-https hop is a failure. */
+    internal fun getFollow(url: String, accept: String, client: OkHttpClient = http, maxHops: Int = 5): String? {
+        var current = url
+        repeat(maxHops) {
+            if (!current.startsWith("https://")) return null
+            val response = try {
+                val request = Request.Builder()
+                    .url(current)
+                    .header("Accept", accept)
+                    .header("User-Agent", "pandora-mobile-shield/1.0.1")
+                    .get()
+                    .build()
+                client.newCall(request).execute()
+            } catch (error: Exception) {
+                com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "fetch failed url=$current ${error.message}")
+                return null
             }
-        } catch (error: Exception) {
-            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "fetch failed url=$url ${error.message}")
-            false
+            response.use {
+                if (it.code in 300..399) {
+                    val location = it.header("Location") ?: return null
+                    current = resolve(current, location)
+                    return@repeat
+                }
+                if (!it.isSuccessful) return null
+                return it.body?.string()
+            }
+        }
+        return null
+    }
+
+    private fun parseRdap(body: String?): RdapAnswer? {
+        if (body.isNullOrBlank()) return null
+        return try {
+            val json = JSONObject(body)
+            val registrar = json.optJSONArray("entities")?.optJSONObject(0)?.optString("handle")
+            val events = json.optJSONArray("events") ?: JSONArray()
+            var registered: Instant? = null
+            for (i in 0 until events.length()) {
+                val event = events.getJSONObject(i)
+                if (event.optString("eventAction") == "registration") {
+                    registered = runCatching { Instant.parse(event.getString("eventDate")) }.getOrNull()
+                        ?: runCatching { java.time.OffsetDateTime.parse(event.getString("eventDate")).toInstant() }.getOrNull()
+                }
+            }
+            val age = registered?.let { ChronoUnit.DAYS.between(it, Instant.now()).toInt() } ?: return null
+            RdapAnswer(age, registrar, false, "registered $age days ago · ${registrar ?: "unknown registrar"}")
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun registryRdapBase(domain: String): String? {
+        val tld = domain.substringAfterLast('.')
+        val body = get("https://data.iana.org/rdap/dns.json", "application/json") ?: return KNOWN_RDAP[tld]
+        return try {
+            val services = JSONObject(body).getJSONArray("services")
+            for (i in 0 until services.length()) {
+                val row = services.getJSONArray(i)
+                val tlds = row.getJSONArray(0)
+                val urls = row.getJSONArray(1)
+                for (j in 0 until tlds.length()) {
+                    if (tlds.getString(j).equals(tld, true) && urls.length() > 0) return urls.getString(0)
+                }
+            }
+            KNOWN_RDAP[tld]
+        } catch (_: Exception) {
+            KNOWN_RDAP[tld]
+        }
+    }
+
+    private fun whoisAge(domain: String): RdapAnswer? {
+        val servers = listOfNotNull(whoisServer(domain), "whois.iana.org")
+        for (server in servers) {
+            val text = whoisQuery(server, domain) ?: continue
+            val created = WHOIS_DATE.find(text)?.groupValues?.get(1) ?: continue
+            val instant = parseWhoisDate(created) ?: continue
+            val age = ChronoUnit.DAYS.between(instant, Instant.now()).toInt()
+            return RdapAnswer(age, server, false, "registered $age days ago · whois $server")
+        }
+        return null
+    }
+
+    private fun whoisServer(domain: String): String? {
+        val tld = domain.substringAfterLast('.')
+        val text = whoisQuery("whois.iana.org", tld) ?: return "whois.nic.$tld"
+        return Regex("(?im)^whois:\\s*(\\S+)").find(text)?.groupValues?.get(1) ?: "whois.nic.$tld"
+    }
+
+    private fun whoisQuery(server: String, query: String): String? {
+        return try {
+            java.net.Socket().use { socket ->
+                socket.connect(java.net.InetSocketAddress(server, 43), 2500)
+                socket.soTimeout = 2500
+                socket.getOutputStream().write("$query\r\n".toByteArray())
+                socket.getInputStream().bufferedReader().readText()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseWhoisDate(raw: String): Instant? {
+        val value = raw.trim().replace('/', '-')
+        val patterns = listOf("yyyy-MM-dd", "yyyy-MM-dd'T'HH:mm:ss'Z'", "dd-MMM-yyyy")
+        patterns.forEach { pattern ->
+            runCatching {
+                val parsed = java.time.LocalDate.parse(value.take(if (pattern.startsWith("dd")) 11 else 10), java.time.format.DateTimeFormatter.ofPattern(pattern))
+                return parsed.atStartOfDay().toInstant(java.time.ZoneOffset.UTC)
+            }
+        }
+        return runCatching { Instant.parse(value) }.getOrNull()
+    }
+
+    private fun registrableDomain(host: String): String {
+        val h = host.lowercase().trim('.')
+        val parts = h.split('.')
+        if (parts.size <= 2) return h
+        val tail2 = parts.takeLast(2).joinToString(".")
+        val multi = setOf("pages.dev", "vercel.app", "netlify.app", "github.io", "web.app", "firebaseapp.com")
+        if (tail2 in multi && parts.size >= 3) return parts.takeLast(3).joinToString(".")
+        return tail2
+    }
+
+    private fun getCapped(url: String, maxBytes: Int, timeoutMs: Int): String? {
+        return try {
+            val client = http.newBuilder().callTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS).followRedirects(true).build()
+            val request = Request.Builder().url(url).header("User-Agent", BROWSER_UA).get().build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val bytes = response.body?.bytes() ?: return null
+                String(bytes.copyOf(minOf(bytes.size, maxBytes)))
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun crtShFirstSeenDays(host: String): Int? {
+        val body = getCapped("https://crt.sh/?q=$host&output=json", 200_000, 2_500) ?: return null
+        return try {
+            val arr = JSONArray(body)
+            var oldest: Instant? = null
+            for (i in 0 until arr.length()) {
+                val stamp = arr.getJSONObject(i).optString("not_before").ifBlank { arr.getJSONObject(i).optString("entry_timestamp") }
+                val instant = runCatching { Instant.parse(stamp.replace(' ', 'T') + if (stamp.endsWith("Z")) "" else "Z") }.getOrNull() ?: continue
+                if (oldest == null || instant.isBefore(oldest)) oldest = instant
+            }
+            oldest?.let { ChronoUnit.DAYS.between(it, Instant.now()).toInt() }
+        } catch (_: Exception) {
+            null
         }
     }
 
     private fun get(url: String, accept: String, client: OkHttpClient = http): String? {
         return try {
-            val request = Request.Builder().url(url).header("Accept", accept).get().build()
+            val request = Request.Builder().url(url).header("Accept", accept).header("User-Agent", "Mozilla/5.0 PandoraMobileShield").get().build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null else response.body?.string()
             }
@@ -441,8 +619,14 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             "https://raw.githubusercontent.com/MetaMask/eth-phishing-detect/master/src/config.json",
             "https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/domains.json",
             "https://openphish.com/feed.txt",
-            "https://urlhaus.abuse.ch/downloads/hostfile/",
             "https://data.phishtank.com/data/online-valid.csv",
+            "https://raw.githubusercontent.com/security-alliance/blocklists/main/domain.txt",
+        )
+
+        private val WHOIS_DATE = Regex("(?im)(?:creation date|created|registered on|registration time)\\s*:\\s*([0-9]{4}[-/][0-9]{2}[-/][0-9]{2}|[0-9]{2}-[A-Za-z]{3}-[0-9]{4})")
+        private val KNOWN_RDAP = mapOf(
+            "io" to "https://rdap.nic.io/",
+            "ag" to "https://rdap.nic.ag/",
         )
 
         fun listed(host: String, rule: String): Boolean {
@@ -456,7 +640,11 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         fun parseFeed(source: String, body: String): FeedHosts {
             val trimmed = body.trim()
             if (source.contains("eth-phishing-detect") || (trimmed.startsWith("{") && trimmed.contains("blacklist"))) {
-                return parseMetaMask(trimmed)
+                val parsed = parseMetaMask(trimmed)
+                val fuzzy = runCatching {
+                    jsonArrayHosts(JSONObject(trimmed).optJSONArray("fuzzylist"))
+                }.getOrDefault(emptySet())
+                return FeedHosts(parsed.blocked + fuzzy, parsed.allowed)
             }
             if (source.contains("scamsniffer") || trimmed.startsWith("[")) {
                 return FeedHosts(jsonHosts(trimmed))
@@ -467,7 +655,10 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         fun parseMetaMask(body: String): FeedHosts {
             return try {
                 val json = JSONObject(body)
-                FeedHosts(blocked = jsonArrayHosts(json.optJSONArray("blacklist")), allowed = jsonArrayHosts(json.optJSONArray("whitelist")))
+                FeedHosts(
+                    blocked = jsonArrayHosts(json.optJSONArray("blacklist")) + jsonArrayHosts(json.optJSONArray("fuzzylist")),
+                    allowed = jsonArrayHosts(json.optJSONArray("whitelist")),
+                )
             } catch (_: Exception) {
                 FeedHosts(emptySet())
             }
@@ -499,6 +690,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         const val COMPACT_ALLOWED = "whitelist.hosts"
         const val LIST_WAIT_MS = 4_000L
         const val FEEDS_STILL_LOADING = "feeds still loading, retry scheduled"
+        const val BROWSER_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
         fun parseMetaMaskFile(file: java.io.File): FeedHosts {
             val blocked = mutableSetOf<String>()
@@ -586,7 +778,7 @@ private class StreamJson(private val reader: java.io.Reader) {
             if (next() != ':'.code) continue
             skipWs()
             when (key) {
-                "blacklist", "domains", "blocklist" -> readArrayHosts(blocked)
+                "blacklist", "domains", "blocklist", "fuzzylist" -> readArrayHosts(blocked)
                 "whitelist" -> readArrayHosts(allowed)
                 else -> skipValue()
             }

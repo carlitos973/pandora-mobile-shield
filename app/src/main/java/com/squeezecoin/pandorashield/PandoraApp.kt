@@ -24,6 +24,14 @@ class PandoraApp : Application() {
         super.onCreate()
         instance = this
         repo = ShieldRepository(this)
+        runCatching {
+            assets.open("official-domains.json").bufferedReader().use { reader ->
+                com.squeezecoin.pandorashield.engine.OfficialBrands.loadFrom(
+                    reader.readText(),
+                    java.io.File(filesDir, com.squeezecoin.pandorashield.engine.OfficialBrands.SYNC_FILE),
+                )
+            }
+        }
         createChannels()
         com.squeezecoin.pandorashield.call.ContactNameCache.start(this)
         com.squeezecoin.pandorashield.call.VoipRingMonitor.start(this)

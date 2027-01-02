@@ -80,8 +80,10 @@ class CallRulesTest {
             userBlocklist = emptyList(),
             userAllowlist = emptyList(),
         )
-        assertThat(d.gate).isEqualTo(GateVerdict.PASS)
-        assertThat(d.headline).isEqualTo("Trusted")
+        assertThat(d.gate).isEqualTo(GateVerdict.HOLD)
+        assertThat(d.headline).isEqualTo("Not trusted")
+        assertThat(d.action).isEqualTo(CallAction.ALLOW)
+        assertThat(CallRules.trusted(d)).isFalse()
     }
 
     @Test

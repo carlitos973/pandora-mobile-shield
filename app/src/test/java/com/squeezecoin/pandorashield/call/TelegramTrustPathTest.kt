@@ -77,9 +77,8 @@ class TelegramTrustPathTest {
         val known = KnownDmPartners.known(null, "org.telegram.messenger", "Squeeze Coin")
         assertThat(known).isTrue()
         val friend = decide(knownDmPartner = known)
-        assertThat(friend.trusted).isTrue()
+        assertThat(friend.trusted).isFalse()
         assertThat(friend.reason).isEqualTo(VoipFriendTrust.KNOWN_DM)
-        assertQuiet(friend)
     }
 
     @Test

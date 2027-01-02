@@ -11,6 +11,7 @@ import com.squeezecoin.pandorashield.engine.NullEngineClient
 import com.squeezecoin.pandorashield.engine.PandoraEngine
 import com.squeezecoin.pandorashield.engine.PandoraEngineClient
 import com.squeezecoin.pandorashield.engine.PandoraMcpClient
+import com.squeezecoin.pandorashield.engine.GateVerdict
 import com.squeezecoin.pandorashield.engine.ScanKind
 import com.squeezecoin.pandorashield.engine.ScanResult
 import com.squeezecoin.pandorashield.engine.TokenVitalsClient
@@ -108,9 +109,17 @@ class ShieldRepository(private val context: Context) {
             val eng = if (localOnly) localEngine() else engine()
             val scanned = eng.scanText(text, kind)
             val links = com.squeezecoin.pandorashield.engine.Extractor.links(text)
-            val verified = if (links.isNotEmpty() && kind != ScanKind.CA) {
-                val report = verifySite(links.first().url)
-                siteScanResult(report, links.first(), null)
+            val xTarget = com.squeezecoin.pandorashield.engine.XUrl.find(text)
+            val verified = if (xTarget != null && kind != ScanKind.CA) {
+                xScanResult(text, eng, kind)
+            } else if (links.isNotEmpty() && kind != ScanKind.CA) {
+                var worst: ScanResult? = null
+                links.forEach { link ->
+                    val report = verifySite(link.url)
+                    val one = siteScanResult(report, link, null)
+                    if (worst == null || gateRank(one.gate) > gateRank(worst!!.gate)) worst = one
+                }
+                worst ?: scanned
             } else scanned
             val stored = store(verified, eng, sourceKind, dedupeKey, packageName, inputSource)
             bump(kind)
@@ -149,6 +158,72 @@ class ShieldRepository(private val context: Context) {
 
     suspend fun refreshScamFeeds() {
         (siteEngineLookup()).refreshFeeds()
+        syncOfficialRegistry()
+    }
+
+    private fun syncOfficialRegistry() {
+        val file = java.io.File(context.filesDir, com.squeezecoin.pandorashield.engine.OfficialBrands.SYNC_FILE)
+        val body = runCatching {
+            val client = okhttp3.OkHttpClient()
+            val request = okhttp3.Request.Builder().url(REGISTRY_SYNC_URL).get().build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) null else response.body?.string()
+            }
+        }.getOrNull()
+        if (body.isNullOrBlank()) return
+        if (com.squeezecoin.pandorashield.engine.OfficialBrands.adoptSynced(body)) {
+            file.writeText(body)
+        }
+    }
+
+    private suspend fun xScanResult(
+        text: String,
+        eng: com.squeezecoin.pandorashield.engine.PandoraEngine,
+        kind: ScanKind,
+    ): ScanResult {
+        val scanner = com.squeezecoin.pandorashield.engine.XScanner.live(
+            sites = siteEngine,
+            ocr = { url -> readPostImage(url) },
+            caJudge = { address ->
+                val judged = if (address.startsWith("0x")) eng.scanEvm(address, ScanKind.CA) else eng.scanMint(address, ScanKind.CA)
+                com.squeezecoin.pandorashield.engine.XCaVerdict(address, judged.gate, judged.reason)
+            },
+            listVersion = { liveLookup.listVersion() },
+        )
+        val report = scanner.scan(text)
+        return ScanResult(
+            kind = kind,
+            subject = report.postUrl,
+            gate = report.gate,
+            headline = report.headline,
+            pandoraVerdict = com.squeezecoin.pandorashield.engine.VerdictMapper.pandoraFromGate(report.gate),
+            reason = report.receiptText() + " · " + report.why,
+            nextStep = if (report.gate == com.squeezecoin.pandorashield.engine.GateVerdict.PASS ||
+                report.gate == com.squeezecoin.pandorashield.engine.GateVerdict.CLEAR
+            ) {
+                "No action."
+            } else {
+                "Do not open links or connect a wallet from this post."
+            },
+            flags = report.accountFlags.map {
+                com.squeezecoin.pandorashield.engine.Flag("amber", "x_account", it, "x")
+            },
+        )
+    }
+
+    private fun readPostImage(url: String): String {
+        return try {
+            val client = okhttp3.OkHttpClient()
+            val request = okhttp3.Request.Builder().url(url).get().build()
+            val bytes = client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return ""
+                response.body?.bytes() ?: return ""
+            }
+            val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return ""
+            com.squeezecoin.pandorashield.engine.TesseractOcr.recognize(context, bitmap).first
+        } catch (_: Exception) {
+            ""
+        }
     }
 
     suspend fun ensureFeedsLoaded() {
@@ -160,6 +235,11 @@ class ShieldRepository(private val context: Context) {
     private fun siteEngineLookup() = liveLookup
 
     fun cachedSite(host: String): com.squeezecoin.pandorashield.engine.SiteReport? = siteEngine.cached(host)
+
+    suspend fun liveFeedHit(host: String): String? {
+        val answer = liveLookup.lists(host)
+        return answer.hit
+    }
 
     private val lookupScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + Dispatchers.IO,
@@ -315,12 +395,16 @@ class ShieldRepository(private val context: Context) {
             report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT &&
                 applied.gate != com.squeezecoin.pandorashield.engine.GateVerdict.PASS ->
                 com.squeezecoin.pandorashield.engine.GateVerdict.HOLD
+            applied.gate == com.squeezecoin.pandorashield.engine.GateVerdict.HOLD &&
+                report.gate() != com.squeezecoin.pandorashield.engine.GateVerdict.BLOCK ->
+                com.squeezecoin.pandorashield.engine.GateVerdict.HOLD
             else -> report.gate()
         }
         val headline = when {
             telegramLogin && report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT -> "Legit"
             gate == com.squeezecoin.pandorashield.engine.GateVerdict.HOLD &&
-                report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT -> "Suspicious"
+                report.gate() != com.squeezecoin.pandorashield.engine.GateVerdict.HOLD &&
+                report.gate() != com.squeezecoin.pandorashield.engine.GateVerdict.BLOCK -> "Suspicious"
             else -> report.headline()
         }
         return applied.copy(
@@ -635,6 +719,17 @@ class ShieldRepository(private val context: Context) {
         }
 
     companion object {
+        const val REGISTRY_SYNC_URL =
+            "https://raw.githubusercontent.com/carlitos973/pandora-mobile-shield/cursor/call-alert-trusted-80b5/app/src/main/assets/official-domains.json"
+
+        fun gateRank(gate: GateVerdict): Int = when (gate) {
+            GateVerdict.BLOCK -> 4
+            GateVerdict.HOLD, GateVerdict.INCOMPLETE -> 3
+            GateVerdict.ISSUER -> 2
+            GateVerdict.CLEAR -> 1
+            GateVerdict.PASS -> 0
+        }
+
         const val BACKLOG_CAP = 48
         const val REJUDGE_CAP = 4
     }

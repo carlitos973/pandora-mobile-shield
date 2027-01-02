@@ -81,13 +81,17 @@ object CallHistoryRepair {
             "Matched by display name only. VoIP apps do not expose verified numbers to notification listeners."
         }
         val reason = ensureReason(row.reason, matchLine)
+        val nameOnly = !match.byNumber
         val updated = row.copy(
-            gate = "PASS",
-            pandoraVerdict = VerdictMapper.pandoraFromGate(com.squeezecoin.pandorashield.engine.GateVerdict.PASS),
-            headline = if (voip) "VoIP call noted" else "Trusted",
+            gate = if (nameOnly) "HOLD" else "PASS",
+            pandoraVerdict = VerdictMapper.pandoraFromGate(
+                if (nameOnly) com.squeezecoin.pandorashield.engine.GateVerdict.HOLD
+                else com.squeezecoin.pandorashield.engine.GateVerdict.PASS,
+            ),
+            headline = if (nameOnly) "Not trusted" else if (voip) "VoIP call noted" else "Trusted",
             subject = match.displayName ?: row.subject,
             reason = reason,
-            flagged = false,
+            flagged = nameOnly,
         )
         return rehash(updated)
     }

@@ -15,16 +15,16 @@ class JudgeBranchTableTest {
             BranchCase("young domain", "https://fresh.example", BranchLookup(ageDays = 10), SiteLabel.SUSPICIOUS),
             BranchCase("bad redirect", "https://hop.example", BranchLookup(chainSize = 6), SiteLabel.SUSPICIOUS),
             BranchCase("nxdomain", "https://missing.example", BranchLookup(nxdomain = true), SiteLabel.SUSPICIOUS),
-            BranchCase("lists not checked", "https://unchecked.example", BranchLookup(listsChecked = false), SiteLabel.NOT_VERIFIED),
-            BranchCase("telegram login", "https://t.me/login/abc", BranchLookup(ageDays = 400), SiteLabel.LEGIT),
+            BranchCase("lists not checked", "https://unchecked.example", BranchLookup(listsChecked = false), SiteLabel.SUSPICIOUS),
+            BranchCase("telegram login", "https://t.me/login/abc", BranchLookup(ageDays = 400), SiteLabel.SUSPICIOUS),
             BranchCase("allowlisted", "https://squeezecoinhq.com", BranchLookup(ageDays = 400), SiteLabel.LEGIT),
             BranchCase("aged clean domain", "https://aged.example", BranchLookup(ageDays = 800), SiteLabel.NO_RED_FLAGS),
             BranchCase("partial checks", "https://partial.example", BranchLookup(ageDays = 100), SiteLabel.NO_RED_FLAGS),
-            BranchCase("all network failed", "https://offline.example", BranchLookup(offline = true, listsChecked = true), SiteLabel.NOT_VERIFIED),
+            BranchCase("all network failed", "https://offline.example", BranchLookup(offline = true, listsChecked = true), SiteLabel.SUSPICIOUS),
             BranchCase("list hit beats young lookalike", "https://phanton.app", BranchLookup(ageDays = 12, listHit = "phanton.app"), SiteLabel.SCAM_BLOCKED),
             BranchCase("list hit beats allowlist", "https://squeezecoinhq.com", BranchLookup(listHit = "squeezecoinhq.com"), SiteLabel.SCAM_BLOCKED),
             BranchCase("young beats allowlist legit", "https://youtube.com", BranchLookup(ageDays = 10), SiteLabel.SUSPICIOUS),
-            BranchCase("unchecked lists beat allowlist legit", "https://squeezecoinhq.com", BranchLookup(listsChecked = false), SiteLabel.NOT_VERIFIED),
+            BranchCase("unchecked lists beat allowlist legit", "https://squeezecoinhq.com", BranchLookup(listsChecked = false), SiteLabel.SUSPICIOUS),
             BranchCase("nxdomain beats aged legit", "https://aged.example", BranchLookup(ageDays = 800, nxdomain = true), SiteLabel.SUSPICIOUS),
         )
         rows.forEach { row ->
@@ -65,7 +65,7 @@ class JudgeBranchTableTest {
         )
         val report = engine.verify("https://hang-children.example")
         delay(80)
-        assertThat(report.label).isEqualTo(SiteLabel.NOT_VERIFIED)
+        assertThat(report.label).isEqualTo(SiteLabel.SUSPICIOUS)
         assertThat(lookup.active.get()).isEqualTo(0)
         assertThat(lookup.cancelled.get()).isGreaterThan(0)
         assertThat(lookup.completed.get()).isEqualTo(0)
@@ -85,7 +85,7 @@ class JudgeBranchTableTest {
         val report = engine.verify("https://slow-verdict.example")
         assertThat(System.currentTimeMillis() - started).isLessThan(1_500)
         assertThat(report.checks).isNotEmpty()
-        assertThat(report.label).isEqualTo(SiteLabel.NOT_VERIFIED)
+        assertThat(report.label).isEqualTo(SiteLabel.SUSPICIOUS)
 
         val lookalike = SiteVerdictEngine(
             HangingLookalikeLookup(),
@@ -136,7 +136,7 @@ private class BranchLookup(
 
     override suspend fun tls(host: String) =
         if (offline) TlsAnswer(null, null, true, "offline")
-        else TlsAnswer("Test CA", "2020", false, "cert")
+        else TlsAnswer("Test CA", "2020", false, "cert", certAgeDays = 400)
 
     override suspend fun lists(host: String) =
         ListAnswer(listHit, listsChecked, if (!listsChecked) "list unavailable" else listHit ?: "no list hit")
@@ -177,7 +177,7 @@ private class CancelTrackingLookup : SiteLookup {
     }
     override suspend fun tls(host: String): TlsAnswer {
         hang()
-        return TlsAnswer("CA", "2020", false, "cert")
+        return TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     }
     override suspend fun lists(host: String): ListAnswer {
         hang()
@@ -204,7 +204,7 @@ private class SlowBranchLookup : SiteLookup {
     }
     override suspend fun tls(host: String): TlsAnswer {
         delay(400)
-        return TlsAnswer("CA", "2020", false, "cert")
+        return TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     }
     override suspend fun lists(host: String): ListAnswer {
         delay(400)
@@ -224,7 +224,7 @@ private class HangingLookalikeLookup : SiteLookup {
     }
     override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
     override suspend fun rdap(host: String) = RdapAnswer(10, "R", false, "young")
-    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert")
+    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     override suspend fun lists(host: String) = ListAnswer(null, false, "feeds loading")
     override suspend fun safeBrowsing(url: String, apiKey: String?) = SafeBrowsingAnswer(false, "late")
 }

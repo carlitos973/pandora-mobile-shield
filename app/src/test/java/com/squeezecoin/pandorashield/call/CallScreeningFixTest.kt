@@ -63,14 +63,14 @@ class CallScreeningFixTest {
         assertThat(plan.deleteIds).doesNotContain("dup")
         val name = plan.updates.first { it.receiptId == "name" }
         val keptNumber = plan.updates.first { it.receiptId == "dup" }
-        assertThat(name.gate).isEqualTo("PASS")
+        assertThat(name.gate).isEqualTo("HOLD")
         assertThat(name.reason).contains("Matched by display name only")
         assertThat(name.reason).contains("VoIP apps do not expose verified numbers")
         assertThat(keptNumber.gate).isEqualTo("PASS")
         assertThat(keptNumber.subject).isEqualTo("Carlos Rivera")
         assertThat(keptNumber.reason).contains("Matched contact by number")
         assertThat(HomeStats.callLabel(keptNumber)).isEqualTo("Trusted")
-        assertThat(HomeStats.callLabel(name)).isEqualTo("Trusted")
+        assertThat(HomeStats.callLabel(name)).isNotEqualTo("Trusted")
         assertThat(HomeStats.callBadge(keptNumber)).isEqualTo("TELECOM · CAN BLOCK")
         assertThat(HomeStats.callBadge(name)).isEqualTo("VOIP-NOTIFY · WARN ONLY")
         assertThat(HomeStats.callMatchReason(keptNumber)).isEqualTo("Contact number match")

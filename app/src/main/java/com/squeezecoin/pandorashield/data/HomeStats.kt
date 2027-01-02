@@ -108,9 +108,7 @@ object HomeStats {
     fun callLabel(row: ReceiptEntity): String {
         if (isOldBuildRow(row)) return "Old build row"
         if (row.sourceKind == "VOIP_CALL") {
-            val matched = row.gate == "PASS" ||
-                row.reason.contains("Matched by number") ||
-                row.reason.contains("Matched by display name")
+            val matched = row.gate == "PASS" || row.reason.contains("Matched by number")
             val friend = row.reason.contains("Discord friend") ||
                 row.reason.contains("Trusted caller") ||
                 row.reason.contains("Saved WhatsApp contact") ||

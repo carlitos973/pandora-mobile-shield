@@ -30,8 +30,9 @@ class RedirectorCacheTest {
         assertThat(clean.host).isEqualTo("un.org")
         assertThat(clean.finalUrl).contains("un.org")
 
-        assertThat(dead.label).isEqualTo(SiteLabel.NOT_VERIFIED)
-        assertThat(dead.headline()).isEqualTo("Not verified yet")
+        assertThat(dead.label).isEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(dead.headline()).isEqualTo("Suspicious")
+        assertThat(dead.gate()).isEqualTo(GateVerdict.HOLD)
         assertThat(dead.why).contains("destination not resolved")
         assertThat(dead.finalUrl).isEqualTo("https://t.co/BBB")
         assertThat(dead.host).isEqualTo("t.co")
@@ -51,7 +52,7 @@ class RedirectorCacheTest {
         assertThat(deadReceipt.reason).contains("destination not resolved")
         assertThat(deadReceipt.reason).contains("final https://t.co/BBB")
         assertThat(deadReceipt.reason).doesNotContain("un.org")
-        assertThat(deadReceipt.headline).isEqualTo("Not verified yet")
+        assertThat(deadReceipt.headline).isEqualTo("Suspicious")
         assertThat(scamReceipt.reason).contains("final https://drainer.example/claim")
         assertThat(scamReceipt.reason).contains("drainer.example")
         assertThat(scamReceipt.reason).doesNotContain("un.org")
@@ -171,7 +172,7 @@ private class PerUrlRedirectLookup(
         return RedirectAnswer(listOf(url, dest), dest, false, "$url -> $dest")
     }
     override suspend fun rdap(host: String) = RdapAnswer(800, "R", false, "registered 800 days ago")
-    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert")
+    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     override suspend fun lists(host: String) =
         if (host in blocked) ListAnswer(host, true, "listed on $host") else ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
@@ -190,7 +191,7 @@ private class TimeoutThenResolveLookup : SiteLookup {
         return RedirectAnswer(listOf(url, dest), dest, false, "$url -> $dest")
     }
     override suspend fun rdap(host: String) = RdapAnswer(800, "R", false, "registered 800 days ago")
-    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert")
+    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
         SafeBrowsingAnswer(false, "Safe Browsing not configured", skipped = true)

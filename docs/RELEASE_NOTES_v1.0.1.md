@@ -31,7 +31,8 @@ The manifest also uses system bind permissions on its own services: `BIND_VPN_SE
 
 - Link and redirect checks: the link's own host, plus `rdap.org`, `cloudflare-dns.com`, and `dns.google`.
 - DNS shield upstream, only while the VPN shield is on: `1.1.1.1`, `8.8.8.8`, `9.9.9.9`.
-- Threat lists: `raw.githubusercontent.com` (MetaMask and ScamSniffer lists), `openphish.com`, `urlhaus.abuse.ch`, `data.phishtank.com`.
+- Threat lists: `raw.githubusercontent.com` (MetaMask, ScamSniffer, OpenPhish, and SEAL), `openphish.com`, and `data.phishtank.com`. URLhaus is not loaded because its public downloads return HTTP 410.
+- X posts: `api.fxtwitter.com`, `api.vxtwitter.com`, and `pbs.twimg.com` for image OCR.
 - Token checks: `api.geckoterminal.com`, `api.dexscreener.com`, `lite-api.jup.ag`, `api.jup.ag`, `api.rugcheck.xyz`, and Solana RPC hosts `api.mainnet-beta.solana.com`, `api.mainnet.solana.com`, `solana-rpc.publicnode.com`, `rpc.ankr.com`, `solana.drpc.org`, `solana-mainnet.gateway.tatum.io`, `rpc.magicblock.app`.
 - Optional, only if enabled with a key: `safebrowsing.googleapis.com`, `pro-api.coingecko.com`, and the Pandora MCP URL entered in Settings.
 - Bug reports open the phone's email app addressed to `gitlawbmercenary@proton.me`. The app does not upload the report by itself.

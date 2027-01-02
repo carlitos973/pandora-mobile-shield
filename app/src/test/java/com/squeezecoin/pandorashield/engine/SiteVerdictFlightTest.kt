@@ -19,7 +19,8 @@ class SiteVerdictFlightTest {
 
         val failing = SiteVerdictEngine(ThrowingLookup())
         val failed = failing.verify("https://broken.example")
-        assertThat(failed.label).isEqualTo(SiteLabel.NOT_VERIFIED)
+        assertThat(failed.label).isEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(failed.gate()).isEqualTo(GateVerdict.HOLD)
         assertThat(failing.inflightCount()).isEqualTo(0)
 
         val slow = SiteVerdictEngine(HangingLookup())
@@ -44,7 +45,8 @@ class SiteVerdictFlightTest {
             tlsTimeoutMs = 40,
         )
         val first = engine.verify("https://retry.example")
-        assertThat(first.label).isEqualTo(SiteLabel.NOT_VERIFIED)
+        assertThat(first.label).isEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(first.gate()).isEqualTo(GateVerdict.HOLD)
         assertThat(engine.cached("retry.example")).isNull()
         lookup.healthy = true
         val second = engine.verify("https://retry.example")
@@ -92,7 +94,7 @@ private class HangingLookup : SiteLookup {
     }
     override suspend fun tls(host: String): TlsAnswer {
         delay(5_000)
-        return TlsAnswer("CA", "2020", false, "cert")
+        return TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     }
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
@@ -115,7 +117,7 @@ private class FlakyThenOkLookup : SiteLookup {
     }
     override suspend fun tls(host: String): TlsAnswer {
         if (!healthy) delay(400)
-        return TlsAnswer("CA", "2020", false, "cert")
+        return TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     }
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
@@ -130,7 +132,7 @@ private class CancellingLookup : SiteLookup {
     }
     override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
     override suspend fun rdap(host: String) = RdapAnswer(400, "R", false, "old")
-    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert")
+    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
         SafeBrowsingAnswer(false, "Safe Browsing not configured", skipped = true)

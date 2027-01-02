@@ -89,9 +89,9 @@ object CallRules {
         if (sdkInt >= 30 && verificationStatus == VERIFICATION_PASSED) {
             return CallDecision(
                 action = CallAction.ALLOW,
-                gate = GateVerdict.PASS,
-                reason = "STIR/SHAKEN verified and not on a scam list.",
-                headline = "Trusted",
+                gate = GateVerdict.HOLD,
+                reason = "STIR/SHAKEN passed. That means the number was not spoofed, not that the caller is trusted.",
+                headline = "Not trusted",
             )
         }
         return CallDecision(

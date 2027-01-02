@@ -33,11 +33,16 @@ object SiteAllowlist {
     fun lookalikeOf(host: String): String? {
         val h = Extractor.normalizeHost(host)
         if (matches(h)) return null
-        val label = h.substringBefore('.')
+        val labels = h.split('.', '-')
         return (HOSTS + DomainMatcher.BRANDS).firstOrNull { brand ->
             val target = brand.substringBefore('.')
-            if (label == target || target.length < 4) return@firstOrNull false
-            DomainMatcher.levenshtein(label, target) == 1 || (label.contains(target) && label != target)
+            if (target.length < 3) return@firstOrNull false
+            labels.any { label ->
+                label.length >= 4 && target.length >= 4 && label != target && (
+                    DomainMatcher.levenshtein(label, target) == 1 || label.endsWith(target)
+                    )
+            } || labels.any { label -> label == target && !matches(h) }
+                || labels.any { label -> label.split('-').any { part -> part == target } && !matches(h) }
         }
     }
 }

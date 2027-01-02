@@ -37,9 +37,6 @@ object VoipFriendTrust {
         knownDmPartner: Boolean = false,
     ): FriendDecision {
         val name = caller.ifBlank { VoipCallParser.UNKNOWN_CALLER }
-        if (packageName == "com.discord" && isDm && !VoipCallParser.weakCaller(name, app)) {
-            return FriendDecision(true, name, DISCORD_DM, true)
-        }
         if (KnownDmPartners.isChatApp(packageName)) {
             return chatAppDecision(
                 packageName = packageName,
@@ -62,14 +59,14 @@ object VoipFriendTrust {
         if (!CallRules.looksLikePhone(name)) {
             val byName = VoipNameMatch.decide(name, notificationText ?: name, contacts)
             if (byName.inContacts) {
-                return FriendDecision(true, byName.displayName ?: name, ContactResolver.BY_NAME, true)
+                return FriendDecision(false, byName.displayName ?: name, "Matched by display name only", false)
             }
         }
         if (isTrusted(packageName, name, trustedCallers)) {
             return FriendDecision(true, name, TRUSTED_LIST, true)
         }
         if (isWhatsApp(packageName) && !CallRules.looksLikePhone(name) && !VoipCallParser.weakCaller(name, app)) {
-            return FriendDecision(true, name, WHATSAPP_NAME, true)
+            return FriendDecision(false, name, WHATSAPP_NAME, false)
         }
         if (uriPhone != null && ContactResolver.matchNumber(uriPhone, contacts) != null) {
             val hit = ContactResolver.matchNumber(uriPhone, contacts)!!
@@ -119,7 +116,7 @@ object VoipFriendTrust {
             return FriendDecision(true, synced, SYNCED_RAW, true)
         }
         if (knownDmPartner && !VoipCallParser.weakCaller(name, app)) {
-            return FriendDecision(true, name, KNOWN_DM, true)
+            return FriendDecision(false, name, KNOWN_DM, false)
         }
         if (isTrusted(packageName, name, trustedCallers)) {
             return FriendDecision(true, name, TRUSTED_LIST, true)

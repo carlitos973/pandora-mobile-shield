@@ -15,7 +15,7 @@ class FeedParseTest {
         assertThat(parsed.blocked).contains("evil.example")
         assertThat(parsed.blocked).contains("google.com")
         assertThat(parsed.allowed).contains("google.com")
-        assertThat(parsed.blocked).doesNotContain("fakegoogle.com")
+        assertThat(parsed.blocked).contains("fakegoogle.com")
         assertThat(LiveSiteLookup.listed("fakegoogle.com", "google.com")).isFalse()
         assertThat(LiveSiteLookup.listed("login.evil.example", "evil.example")).isTrue()
         assertThat(LiveSiteLookup.listed("evil.example", "evil.example")).isTrue()
@@ -24,7 +24,8 @@ class FeedParseTest {
     @Test
     fun unavailableListsAreNotTreatedAsClean() = runBlocking<Unit> {
         val report = SiteVerdictEngine(UnavailableListLookup()).verify("https://fresh-site.example")
-        assertThat(report.label).isEqualTo(SiteLabel.NOT_VERIFIED)
+        assertThat(report.label).isEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(report.gate()).isEqualTo(GateVerdict.HOLD)
         assertThat(report.checks.any { it.detail == "list unavailable" }).isTrue()
     }
 
@@ -59,7 +60,7 @@ private class UnavailableListLookup : SiteLookup {
     override suspend fun dns(host: String) = DnsAnswer(true, false, "resolved")
     override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
     override suspend fun rdap(host: String) = RdapAnswer(400, "Test", false, "old")
-    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert")
+    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     override suspend fun lists(host: String) = ListAnswer(null, false, "list unavailable")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
         SafeBrowsingAnswer(false, "Safe Browsing not configured", skipped = true)

@@ -12,7 +12,8 @@ class FeedRecheckTest {
         val engine = SiteVerdictEngine(lookup)
         val loading = engine.verify("https://instagram.com/reel/abc")
         assertThat(lookup.feedsReady()).isFalse()
-        assertThat(loading.label).isEqualTo(SiteLabel.NOT_VERIFIED)
+        assertThat(loading.label).isEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(loading.gate()).isEqualTo(GateVerdict.HOLD)
         assertThat(loading.why).contains("feeds loading")
 
         lookup.ready = true
@@ -78,7 +79,8 @@ class FeedRecheckTest {
         assertThat(fresh.label).isEqualTo(SiteLabel.LEGIT)
         val blocked = slowJob.await()
         assertThat(blocked.why).contains("feeds still loading, retry scheduled")
-        assertThat(blocked.label).isEqualTo(SiteLabel.NOT_VERIFIED)
+        assertThat(blocked.label).isEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(blocked.gate()).isEqualTo(GateVerdict.HOLD)
     }
 
     @Test
@@ -99,7 +101,7 @@ private class SlowThenReadyLookup : SiteLookup {
     override suspend fun dns(host: String) = DnsAnswer(true, false, "resolved")
     override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
     override suspend fun rdap(host: String) = RdapAnswer(800, "R", false, "old")
-    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert")
+    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     override suspend fun lists(host: String): ListAnswer {
         if (host.contains("slow-feed")) {
             kotlinx.coroutines.delay(LiveSiteLookup.LIST_WAIT_MS)
@@ -121,7 +123,7 @@ private class DelayedReadyLookup : SiteLookup {
     override suspend fun dns(host: String) = DnsAnswer(true, false, "resolved")
     override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
     override suspend fun rdap(host: String) = RdapAnswer(800, "R", false, "old")
-    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert")
+    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     override suspend fun lists(host: String): ListAnswer {
         awaitFeedReady()
         return ListAnswer(null, true, "no list hit")
@@ -136,7 +138,7 @@ private class FlippingFeedLookup : SiteLookup {
     override suspend fun dns(host: String) = DnsAnswer(true, false, "resolved")
     override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
     override suspend fun rdap(host: String) = RdapAnswer(800, "R", false, "old")
-    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert")
+    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     override suspend fun lists(host: String) =
         if (!ready) ListAnswer(null, false, "feeds loading")
         else ListAnswer(null, true, "no list hit")

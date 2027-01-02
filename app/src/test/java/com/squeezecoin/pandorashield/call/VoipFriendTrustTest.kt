@@ -9,8 +9,8 @@ class VoipFriendTrustTest {
     @Test
     fun discordDmRingAndMissAreTrusted() {
         val ring = VoipFriendTrust.decide("com.discord", "Discord", "SqueezeCoin", null, null, true, emptyList(), emptySet())
-        assertThat(ring.trusted).isTrue()
-        assertThat(ring.reason).isEqualTo("Discord friend (DM call rang)")
+        assertThat(ring.trusted).isFalse()
+        assertThat(ring.reason).isEqualTo("No contact match")
         assertThat(CallAlert.TRUSTED).isEqualTo("Trusted")
         assertThat(CallAlert.friendBody("Discord", "SqueezeCoin", missed = false)).isEqualTo("Discord friend · SqueezeCoin")
         assertThat(CallAlert.friendBody("Discord", "SqueezeCoin", missed = true)).isEqualTo("Discord missed call · SqueezeCoin · Trusted")

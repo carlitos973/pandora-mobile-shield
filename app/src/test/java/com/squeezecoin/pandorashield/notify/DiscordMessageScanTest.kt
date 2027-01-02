@@ -88,9 +88,8 @@ class DiscordMessageScanTest {
     fun discordFriendCallIsQuietAndNonFriendStillAlerts() {
         val friend = VoipFriendTrust.decide("com.discord", "Discord", "SqueezeCoin", null, null, true, emptyList(), emptySet())
         val stranger = VoipFriendTrust.decide("com.discord", "Discord", "Stranger", null, null, false, emptyList(), emptySet())
-        assertThat(friend.trusted).isTrue()
-        assertThat("Trusted · Discord friend · ${friend.displayName}").isEqualTo("Trusted · Discord friend · SqueezeCoin")
-        assertThat(quietDiscordFriend("com.discord", friend.trusted, isDm = true)).isTrue()
+        assertThat(friend.trusted).isFalse()
+        assertThat(quietDiscordFriend("com.discord", friend.trusted, isDm = true)).isFalse()
         assertThat(quietDiscordFriend("com.discord", stranger.trusted, isDm = false)).isFalse()
         assertThat(quietDiscordFriend("org.telegram.messenger", true, isDm = false)).isFalse()
         assertThat(stranger.trusted).isFalse()

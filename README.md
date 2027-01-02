@@ -79,7 +79,8 @@ The app contacts these hosts only for the feature named:
 
 - Link and redirect checks: the link's own host, plus `rdap.org`, `cloudflare-dns.com`, and `dns.google`.
 - DNS shield upstream, only while the VPN shield is on: `1.1.1.1`, `8.8.8.8`, `9.9.9.9`.
-- Threat lists: `raw.githubusercontent.com` (MetaMask and ScamSniffer lists), `openphish.com`, `urlhaus.abuse.ch`, `data.phishtank.com`.
+- Threat lists: `raw.githubusercontent.com` (MetaMask, ScamSniffer, OpenPhish, and SEAL `domain.txt`), `openphish.com` (redirects to the GitHub feed), and `data.phishtank.com` (redirects to `cdn.phishtank.com`). URLhaus is not loaded: its public download URLs currently return HTTP 410.
+- X posts: `api.fxtwitter.com`, with `api.vxtwitter.com` as fallback, plus `pbs.twimg.com` when a post image is read for OCR.
 - Token checks: `api.geckoterminal.com`, `api.dexscreener.com`, `lite-api.jup.ag`, `api.jup.ag`, `api.rugcheck.xyz`, and Solana RPC hosts `api.mainnet-beta.solana.com`, `api.mainnet.solana.com`, `solana-rpc.publicnode.com`, `rpc.ankr.com`, `solana.drpc.org`, `solana-mainnet.gateway.tatum.io`, `rpc.magicblock.app`.
 - Optional, only if you turn them on and enter a key: `safebrowsing.googleapis.com`, `pro-api.coingecko.com`, and the Pandora MCP URL you type in Settings.
 - Bug reports open the phone's email app addressed to `gitlawbmercenary@proton.me`. The app does not upload the report by itself.

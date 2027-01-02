@@ -42,8 +42,9 @@ class SiteVerdictTest {
     @Test
     fun offlineIsNotVerified() = runBlocking {
         val report = engine(FakeLookup(offline = true)).verify("https://example.com")
-        assertThat(report.label).isEqualTo(SiteLabel.NOT_VERIFIED)
-        assertThat(report.headline()).isEqualTo("Not verified yet")
+        assertThat(report.label).isEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(report.gate()).isEqualTo(GateVerdict.HOLD)
+        assertThat(report.why).contains("HOLD")
     }
 
     @Test
@@ -63,8 +64,9 @@ class SiteVerdictTest {
             rdapTimeoutMs = 40,
             tlsTimeoutMs = 40,
         ).verify("https://slow.example")
-        assertThat(report.label).isEqualTo(SiteLabel.NOT_VERIFIED)
-        assertThat(report.headline()).isEqualTo("Not verified yet")
+        assertThat(report.label).isEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(report.gate()).isEqualTo(GateVerdict.HOLD)
+        assertThat(report.why).contains("HOLD")
     }
 
     @Test
@@ -98,7 +100,7 @@ private class SlowLookup : SiteLookup {
     }
     override suspend fun tls(host: String): TlsAnswer {
         kotlinx.coroutines.delay(500)
-        return TlsAnswer("CA", "2020", false, "cert")
+        return TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     }
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) = SafeBrowsingAnswer(false, "Safe Browsing not configured", true)
@@ -120,7 +122,7 @@ private class CountingLookup : SiteLookup {
     }
     override suspend fun tls(host: String): TlsAnswer {
         calls += 1
-        return TlsAnswer("CA", "2020", false, "cert")
+        return TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
     }
     override suspend fun lists(host: String): ListAnswer {
         calls += 1
@@ -152,7 +154,7 @@ private class FakeLookup(
         if (offline) RdapAnswer(null, null, true, "offline") else RdapAnswer(ageDays, "Test Registrar", false, "registered $ageDays days ago")
 
     override suspend fun tls(host: String) =
-        if (offline) TlsAnswer(null, null, true, "offline") else TlsAnswer("Test CA", "2020-01-01", false, "issuer Test CA")
+        if (offline) TlsAnswer(null, null, true, "offline") else TlsAnswer("Test CA", "2020-01-01", false, "issuer Test CA", certAgeDays = 400)
 
     override suspend fun lists(host: String) =
         if (offline) ListAnswer(null, false, "offline") else ListAnswer(listHit, true, listHit ?: "no list hit")
