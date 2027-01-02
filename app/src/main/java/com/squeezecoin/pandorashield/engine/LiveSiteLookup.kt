@@ -31,6 +31,8 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         .build()
 
     @Volatile private var listHosts: Set<String> = emptySet()
+    @Volatile private var blockedIndex: ExactHostIndex? = null
+    @Volatile private var blockedCount: Int = 0
     @Volatile private var whitelist: Set<String> = emptySet()
     @Volatile private var listLoadedAt = 0L
     @Volatile private var listsReady = false
@@ -119,7 +121,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         feedMutex.withLock { loadCachedFeedsLocked() }
     }
 
-    fun feedsNonEmpty(): Boolean = listsReady && (listHosts.isNotEmpty() || whitelist.isNotEmpty())
+    fun feedsNonEmpty(): Boolean = listsReady && (blockedCount > 0 || whitelist.isNotEmpty())
 
     suspend fun awaitFeedsReady(timeoutMs: Long = 60_000): Boolean = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
@@ -133,7 +135,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     }
 
     fun feedReadyLine(elapsedMs: Long): String =
-        "feeds ready blocked=${listHosts.size} whitelist=${whitelist.size} ms=$elapsedMs"
+        "feeds ready blocked=$blockedCount whitelist=${whitelist.size} ms=$elapsedMs"
 
     override suspend fun awaitFeedReady() {
         awaitFeedsReady(LIST_WAIT_MS)
@@ -151,7 +153,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         if (whitelist.any { host == it || host.endsWith(".$it") }) {
             return@withContext ListAnswer(null, true, "MetaMask whitelist")
         }
-        val hit = listHosts.firstOrNull { listed(host, it) }
+        val hit = blockedIndex?.listed(host) ?: listHosts.firstOrNull { listed(host, it) }
         ListAnswer(hit, true, if (hit == null) "no list hit" else "listed on $hit")
     }
 
@@ -186,7 +188,14 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         cacheDir?.let { java.io.File(java.io.File(it, "scam-feeds"), "refreshed_at").writeText("1") }
     }
 
-    internal fun cachedBlockedHosts(): Set<String> = listHosts
+    internal fun cachedBlockedHosts(): Set<String> {
+        blockedIndex?.let { index ->
+            val file = cacheDir?.let { java.io.File(java.io.File(it, "scam-feeds"), COMPACT_BLOCKED) }
+            if (file != null && file.exists()) return readHostLines(file)
+            if (index.size == 0) return emptySet()
+        }
+        return listHosts
+    }
     internal fun cachedWhitelistHosts(): Set<String> = whitelist
     internal fun feedStatusLine(): String = feedStatus
     internal fun feedParseCount(): Int = feedParseCount.get()
@@ -202,13 +211,14 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         val fresh = stamp.takeIf { it.exists() }?.readText()?.toLongOrNull() ?: return
         if (System.currentTimeMillis() - fresh >= SiteVerdictEngine.CACHE_MS) return
         val loaded = readFeedDirectory(dir)
-        if (loaded.blocked.isEmpty() && loaded.allowed.isEmpty() && unavailableFeedNames.isNotEmpty()) {
+        val compactPresent = java.io.File(dir, COMPACT_BLOCKED).exists()
+        if (loaded.blocked.isEmpty() && loaded.allowed.isEmpty() && !compactPresent && unavailableFeedNames.isNotEmpty()) {
             feedStatus = "list unavailable"
             return
         }
-        listHosts = loaded.blocked
+        adoptBlocked(dir, loaded.blocked)
         whitelist = loaded.allowed
-        listsReady = listHosts.isNotEmpty() || whitelist.isNotEmpty()
+        listsReady = blockedCount > 0 || whitelist.isNotEmpty()
         listLoadedAt = fresh
         feedStatus = if (listsReady) "feeds ready" else "list unavailable"
     }
@@ -216,8 +226,9 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     private fun restoreDiskFeeds(dir: java.io.File?) {
         if (dir == null) return
         val loaded = readFeedDirectory(dir)
-        if (loaded.blocked.isEmpty() && loaded.allowed.isEmpty()) return
-        listHosts = loaded.blocked
+        val compactPresent = java.io.File(dir, COMPACT_BLOCKED).exists()
+        if (loaded.blocked.isEmpty() && loaded.allowed.isEmpty() && !compactPresent) return
+        adoptBlocked(dir, loaded.blocked)
         whitelist = loaded.allowed
     }
 
@@ -262,29 +273,53 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             allowed += parsed.allowed
         }
         val emptyDownload = hosts.isEmpty() && allowed.isEmpty()
-        val hadGoodCache = listHosts.isNotEmpty() || whitelist.isNotEmpty()
+        val hadGoodCache = blockedCount > 0 || whitelist.isNotEmpty()
         if (any && !(emptyDownload && hadGoodCache)) {
             whitelist = allowed
-            listHosts = hosts
-            listsReady = hosts.isNotEmpty() || allowed.isNotEmpty()
+            if (dir != null) writeCompactHosts(dir, hosts, allowed)
+            adoptBlocked(dir, hosts)
+            listsReady = blockedCount > 0 || allowed.isNotEmpty()
             listLoadedAt = System.currentTimeMillis()
             stamp?.writeText(listLoadedAt.toString())
             feedStatus = if (listsReady) "feeds ready" else "list unavailable"
-            dir?.let { writeCompactHosts(it, hosts, allowed) }
         } else {
             if (!hadGoodCache) restoreDiskFeeds(dir)
-            val kept = listHosts.isNotEmpty() || whitelist.isNotEmpty()
+            val kept = blockedCount > 0 || whitelist.isNotEmpty()
             feedStatus = if (kept) "feeds kept previous cache" else "list unavailable"
             if (kept) listsReady = true
         }
         feedsLoading = false
     }
 
+    private fun adoptBlocked(dir: java.io.File?, hosts: Set<String>) {
+        val compact = dir?.let { java.io.File(it, COMPACT_BLOCKED) }
+        if (compact != null && (hosts.isNotEmpty() || compact.exists())) {
+            if (!compact.exists() && hosts.isNotEmpty()) writeCompactHosts(dir, hosts, whitelist)
+            var index = ExactHostIndex.open(compact)
+            if (index == null && compact.exists()) {
+                val source = hosts.ifEmpty { readHostLines(compact) }
+                if (source.isNotEmpty()) {
+                    ExactHostIndex.writeSorted(compact, source)
+                    index = ExactHostIndex.open(compact)
+                }
+            }
+            if (index != null) {
+                blockedIndex = index
+                blockedCount = index.size
+                listHosts = emptySet()
+                return
+            }
+        }
+        blockedIndex = null
+        listHosts = hosts.ifEmpty { compact?.takeIf { it.exists() }?.let { readHostLines(it) } ?: emptySet() }
+        blockedCount = listHosts.size
+    }
+
     private fun readFeedDirectory(dir: java.io.File): FeedHosts {
         val compactBlocked = java.io.File(dir, COMPACT_BLOCKED)
         val compactAllowed = java.io.File(dir, COMPACT_ALLOWED)
         if (compactBlocked.exists()) {
-            return FeedHosts(readHostLines(compactBlocked), if (compactAllowed.exists()) readHostLines(compactAllowed) else emptySet())
+            return FeedHosts(emptySet(), if (compactAllowed.exists()) readHostLines(compactAllowed) else emptySet())
         }
         val blocked = mutableSetOf<String>()
         val allowed = mutableSetOf<String>()
@@ -506,9 +541,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         }
 
         fun writeCompactHosts(dir: java.io.File, blocked: Set<String>, allowed: Set<String>) {
-            java.io.File(dir, COMPACT_BLOCKED).bufferedWriter().use { writer ->
-                blocked.forEach { writer.appendLine(it) }
-            }
+            ExactHostIndex.writeSorted(java.io.File(dir, COMPACT_BLOCKED), blocked)
             java.io.File(dir, COMPACT_ALLOWED).bufferedWriter().use { writer ->
                 allowed.forEach { writer.appendLine(it) }
             }

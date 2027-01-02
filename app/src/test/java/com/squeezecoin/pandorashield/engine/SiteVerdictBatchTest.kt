@@ -89,6 +89,7 @@ class SiteVerdictBatchTest {
 
     private fun expectedLabel(host: String): SiteLabel = when (host) {
         "oginstagram.com" -> SiteLabel.SUSPICIOUS
+        "disboard.org", "bk.com", "cdn.discordapp.com", "un.org" -> SiteLabel.NO_RED_FLAGS
         else -> SiteLabel.LEGIT
     }
 }

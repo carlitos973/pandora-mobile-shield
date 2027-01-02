@@ -28,23 +28,33 @@ class DiscordMessageScanTest {
     }
 
     @Test
-    fun discordGeneralSentAnImageIsAMessageNotAMissedCall() {
-        val decision = VoipCallParser.decide(
-            VoipNotificationFacts(
-                packageName = "com.discord",
-                channelId = "messages",
-                category = "msg",
-                title = "#general",
-                text = "Sent an image",
-                messagingTexts = listOf("Sent an image"),
-            ),
+    fun discordGeneralSentAnImageMessagingStyleStaysSilentAndScanned() {
+        val facts = VoipNotificationFacts(
+            packageName = "com.discord",
+            channelId = "messages",
+            category = "msg",
+            template = "android.app.Notification\$MessagingStyle",
+            title = "#general",
+            text = "Sent an image",
+            callPerson = "alice",
+            messagingTexts = listOf("Sent an image"),
+            conversationName = "#general",
         )
+        val decision = VoipCallParser.decide(facts)
         assertThat(decision.notice).isNull()
         assertThat(decision.reason).isEqualTo("discord message")
         assertThat(NotificationScanText.isDiscordMessage("com.discord", "msg", callNotice = false)).isTrue()
-        val scanned = NotificationScanText.collect(title = "#general", text = "Sent an image")
+        val scanned = NotificationScanText.collect(
+            title = "#general",
+            text = "Sent an image",
+            messagingTexts = listOf("Sent an image"),
+        )
         assertThat(scanned).contains("Sent an image")
-        val call = VoipCallParser.decide(
+    }
+
+    @Test
+    fun discordIncomingAndMissedCallsStillAlert() {
+        val incoming = VoipCallParser.decide(
             VoipNotificationFacts(
                 packageName = "com.discord",
                 channelId = "social",
@@ -56,8 +66,22 @@ class DiscordMessageScanTest {
                 hasDeclineIntent = true,
             ),
         )
-        assertThat(call.notice).isNotNull()
-        assertThat(call.notice!!.caller).isEqualTo("SqueezeCoin")
+        assertThat(incoming.notice).isNotNull()
+        assertThat(incoming.notice!!.caller).isEqualTo("SqueezeCoin")
+        assertThat(incoming.notice!!.incoming).isTrue()
+
+        val missed = VoipCallParser.decide(
+            VoipNotificationFacts(
+                packageName = "com.discord",
+                channelId = "social",
+                category = "call",
+                title = "SqueezeCoin",
+                text = "Missed call",
+                tag = "CALL_RING_dm",
+            ),
+        )
+        assertThat(missed.notice).isNotNull()
+        assertThat(missed.notice!!.missed).isTrue()
     }
 
     @Test

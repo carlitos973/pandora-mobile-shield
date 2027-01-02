@@ -9,7 +9,7 @@ class BugReportTest {
     @Test
     fun redactsPhonesEmailsCodesAndSeedPhrases() {
         val seed = "abandon ability able about above absent absorb abstract absurd abuse access accident"
-        val raw = "call +1 (754) 236-9166 or mail carlos@example.com code 482913 seed $seed"
+        val raw = "call +1 (754) 246-9166 or mail carlos@example.com code 482913 seed $seed"
         val redacted = BugReportRedactor.redact(raw)
         assertThat(redacted).doesNotContain("754")
         assertThat(redacted).doesNotContain("carlos@example.com")
@@ -28,20 +28,20 @@ class BugReportTest {
         val body = BugReportBuilder.build(
             title = "wrong verdict",
             whatWentWrong = "youtube marked suspicious",
-            device = BugDeviceInfo("4o8-debug", 23, "16", 36, "moto g"),
+            device = BugDeviceInfo("4o9-debug", 24, "16", 36, "moto g"),
             receipt = BugReceiptInfo(
-                receiptId = "PBM-123",
+                receiptId = "PBM-124",
                 headline = "Suspicious",
                 reason = "WHY: Domain 19 yrs old · no scam-list hits · DNS ok",
-                json = """{"receipt_id":"PBM-123","gate":"HOLD"}""",
+                json = """{"receipt_id":"PBM-124","gate":"HOLD"}""",
             ),
             logs = PandoraLog.snapshot(),
             now = ZonedDateTime.of(2027, 1, 1, 15, 8, 0, 0, ZoneId.of("America/Chicago")),
         )
-        assertThat(body).contains("receipt id: PBM-123")
+        assertThat(body).contains("receipt id: PBM-124")
         assertThat(body).contains("Domain 19 yrs old")
         assertThat(body).contains("PandoraLink verdict host=youtube.com")
-        assertThat(body).contains("4o8-debug (23)")
+        assertThat(body).contains("4o9-debug (24)")
         assertThat(body).contains("CST")
     }
 
@@ -52,21 +52,21 @@ class BugReportTest {
             body = "report body",
             reportFile = "pandora-bug-report.txt",
             screenshotFile = "screenshot.png",
-            versionName = "4o8-debug",
-            versionCode = 23,
+            versionName = "4o9-debug",
+            versionCode = 24,
         )
         assertThat(plan.to).isEqualTo("gitlawbmercenary@proton.me")
-        assertThat(plan.subject).isEqualTo("Pandora bug: wrong verdict (4o8)")
-        assertThat(plan.versionName).isEqualTo("4o8-debug")
-        assertThat(plan.versionCode).isEqualTo(23)
+        assertThat(plan.subject).isEqualTo("Pandora bug: wrong verdict (4o9)")
+        assertThat(plan.versionName).isEqualTo("4o9-debug")
+        assertThat(plan.versionCode).isEqualTo(24)
         assertThat(plan.action).isEqualTo("android.intent.action.SEND_MULTIPLE")
         assertThat(plan.mimeType).isEqualTo("*/*")
         assertThat(plan.attachments).containsExactly("pandora-bug-report.txt", "screenshot.png").inOrder()
-        val single = BugReportBuilder.sendPlan("scan failed", "body", "pandora-bug-report.txt", null, "4o8-debug", 23)
+        val single = BugReportBuilder.sendPlan("scan failed", "body", "pandora-bug-report.txt", null, "4o9-debug", 24)
         assertThat(single.action).isEqualTo("android.intent.action.SEND")
         assertThat(single.mimeType).isEqualTo("text/plain")
         assertThat(single.attachments).containsExactly("pandora-bug-report.txt")
-        assertThat(single.subject).contains("(4o8)")
+        assertThat(single.subject).contains("(4o9)")
     }
 
     @Test
@@ -81,7 +81,7 @@ class BugReportTest {
             logs = emptyList(),
         )
         val plan = BugReportBuilder.sendPlan("wrong verdict", preview, "pandora-bug-report.txt", null, version, code)
-        assertThat(version).contains("4o8")
+        assertThat(version).contains("4o9")
         assertThat(preview).contains(version)
         assertThat(preview).contains("($code)")
         assertThat(plan.subject).contains(version.removeSuffix("-debug"))

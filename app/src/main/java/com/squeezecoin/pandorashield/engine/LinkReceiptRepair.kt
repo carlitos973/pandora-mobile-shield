@@ -11,9 +11,25 @@ object LinkReceiptRepair {
     fun needsRejudge(row: ReceiptEntity): Boolean {
         if (!HomeStats.isLinkScan(row)) return false
         if (row.headline == "Not verified yet" || row.gate == "INCOMPLETE") return true
+        if (staleDefaultSuspicious(row)) return true
         return row.reason.contains("Not verified yet") ||
             row.reason.contains("feeds loading") ||
             row.reason.contains("retry queued")
+    }
+
+    fun staleDefaultSuspicious(row: ReceiptEntity): Boolean {
+        if (row.headline != "Suspicious" && row.gate != "HOLD") return false
+        if (!HomeStats.isLinkScan(row)) return false
+        val reason = row.reason
+        val signal = reason.contains("Copycat of") ||
+            reason.contains("NXDOMAIN") ||
+            reason.contains("risky redirect") ||
+            reason.contains("punycode") ||
+            reason.replace("no scam-list hits", "").contains("scam-list hit") ||
+            reason.contains("TLS") ||
+            reason.contains("cert failed") ||
+            Regex("""registered ([0-9]+) days ago""").find(reason)?.groupValues?.get(1)?.toIntOrNull()?.let { it < 30 } == true
+        return !signal && reason.contains("no scam-list hits")
     }
 
     fun staleLoadingReason(reason: String): Boolean =
@@ -21,6 +37,14 @@ object LinkReceiptRepair {
 
     fun clearLoadingLabels(reason: String, headline: String, gate: String): String {
         if (headline == "Not verified yet" || gate == "INCOMPLETE") return reason
+        if (headline == "No red flags found" || gate == "CLEAR") {
+            return reason
+                .replace(" · feeds loading", "")
+                .replace("feeds loading · ", "")
+                .replace(" · retry queued", "")
+                .replace("retry queued · ", "")
+                .trim()
+        }
         return reason
             .replace(" · feeds loading", "")
             .replace("feeds loading · ", "")

@@ -13,7 +13,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.ConcurrentHashMap
 
-enum class SiteLabel { LEGIT, SUSPICIOUS, SCAM_BLOCKED, NOT_VERIFIED }
+enum class SiteLabel { LEGIT, NO_RED_FLAGS, SUSPICIOUS, SCAM_BLOCKED, NOT_VERIFIED }
 
 data class SiteCheck(
     val name: String,
@@ -41,11 +41,13 @@ data class SiteReport(
         SiteLabel.SCAM_BLOCKED -> GateVerdict.BLOCK
         SiteLabel.SUSPICIOUS -> GateVerdict.HOLD
         SiteLabel.LEGIT -> GateVerdict.PASS
+        SiteLabel.NO_RED_FLAGS -> GateVerdict.CLEAR
         SiteLabel.NOT_VERIFIED -> GateVerdict.INCOMPLETE
     }
 
     fun headline(): String = when (label) {
         SiteLabel.LEGIT -> "Legit"
+        SiteLabel.NO_RED_FLAGS -> "No red flags found"
         SiteLabel.SUSPICIOUS -> "Suspicious"
         SiteLabel.SCAM_BLOCKED -> "Scam-Blocked"
         SiteLabel.NOT_VERIFIED -> "Not verified yet"
@@ -198,6 +200,12 @@ class SiteVerdictEngine(
                     listDeferred.await()
                     val finalUrl = partial.redirects?.finalUrl?.ifBlank { startUrl } ?: startUrl
                     val host = Extractor.coalesceHost(finalUrl).ifBlank { startHost }
+                    if (host != startHost) {
+                        partial.dns = timed("DNS", host, dnsTimeoutMs) { lookup.dns(host) }.also { partial.dns = it }
+                        partial.rdap = timed("RDAP", host, rdapTimeoutMs) { lookup.rdap(host) }.also { partial.rdap = it }
+                        partial.tls = timed("TLS", host, tlsTimeoutMs) { lookup.tls(host) }.also { partial.tls = it }
+                        partial.lists = timed("lists", host, 5_000) { lookup.lists(host) }.also { partial.lists = it }
+                    }
                     val key = safeBrowsingKey()?.takeIf { it.isNotBlank() }
                     partial.safe = timed("Safe Browsing", host, tlsTimeoutMs) { lookup.safeBrowsing(finalUrl, key) }
                 }
@@ -214,8 +222,10 @@ class SiteVerdictEngine(
         val lists = partial.lists ?: ListAnswer(null, false, if (lookup.feedsReady()) "list timeout" else "feeds still loading, retry scheduled")
         val safe = partial.safe ?: SafeBrowsingAnswer(false, "Safe Browsing timeout")
         val lookalikeOf = copycat ?: lookalikeBrand(finalUrl, host) ?: lookalikeBrand(startUrl, startHost)
-        val shortener = isShortenerLink(startUrl)
+        val redirector = isRedirector(startUrl)
+        val destinationOpen = redirector && host == startHost
         val telegramLogin = isTelegramLogin(startUrl)
+        val punycode = host.contains("xn--") || startHost.contains("xn--")
         val checks = mutableListOf(
             SiteCheck("lookalike", lookalikeOf == null, lookalikeOf?.let { "Copycat of $it" } ?: "no lookalike"),
             SiteCheck("redirects", !redirects.failed, redirects.detail),
@@ -225,36 +235,35 @@ class SiteVerdictEngine(
             SiteCheck("lists", lists.checked && lists.hit == null, lists.detail),
             SiteCheck("Safe Browsing", safe.skipped || !safe.hit, safe.detail),
         )
-        if (shortener) checks += SiteCheck("shortener", false, "shortened/redirect link")
+        if (redirector) {
+            checks += SiteCheck(
+                "redirector",
+                !destinationOpen,
+                if (destinationOpen) "shortened/redirect link" else "destination $host",
+            )
+        }
         val networkAllFailed = dns.failed && redirects.failed && rdap.failed && tls.failed
-        val allowlisted = SiteAllowlist.matches(host) && !(shortener && host == startHost && !telegramLogin)
+        val allowlisted = SiteAllowlist.matches(host)
         val young = rdap.ageDays != null && rdap.ageDays < 30
-        val aged = rdap.ageDays != null && rdap.ageDays > 365
-        val badRedirect = redirects.chain.size > 5
+        val badRedirect = redirects.chain.size > 5 || redirects.detail.contains("more than 5 redirects")
         val listHit = lists.hit != null || safe.hit
-        // Branch order for judge():
-        // 1. scam-list or Safe Browsing hit -> SCAM_BLOCKED
-        // 2. lookalike and domain younger than 30 days -> SCAM_BLOCKED
-        // 3. lookalike, including RDAP failure, young domain, bad redirect, or NXDOMAIN -> SUSPICIOUS
-        // 4. scam lists not checked -> NOT_VERIFIED
-        // 5. official Telegram login URL -> LEGIT
-        // 6. Pandora allowlist -> LEGIT
-        // 7. domain older than 1 year, DNS resolved, clean redirect -> LEGIT
-        // 8. some checks completed but Legit rules did not pass -> SUSPICIOUS
-        // 9. otherwise, including every network check failed -> NOT_VERIFIED
+        val tlsAnomaly = !networkAllFailed && tls.failed && !tls.detail.contains("timeout", ignoreCase = true) && partial.tls != null
+        val dnsUnknown = dns.failed && !dns.nxdomain
+        val tlsUnknown = partial.tls == null || tls.detail.contains("timeout", ignoreCase = true)
+        // Suspicious only when a check found a real signal. A clean unlisted host is neutral.
         val judged = when {
             listHit -> SiteLabel.SCAM_BLOCKED
             lookalikeOf != null && young -> SiteLabel.SCAM_BLOCKED
-            lookalikeOf != null || young || badRedirect || dns.nxdomain -> SiteLabel.SUSPICIOUS
-            !lists.checked -> SiteLabel.NOT_VERIFIED
+            lookalikeOf != null || young || badRedirect || dns.nxdomain || tlsAnomaly || punycode -> SiteLabel.SUSPICIOUS
+            !lists.checked || networkAllFailed || dnsUnknown || tlsUnknown -> SiteLabel.NOT_VERIFIED
             telegramLogin -> SiteLabel.LEGIT
-            allowlisted -> SiteLabel.LEGIT
-            aged && dns.resolved && !dns.nxdomain && !redirects.failed -> SiteLabel.LEGIT
-            !networkAllFailed -> SiteLabel.SUSPICIOUS
+            destinationOpen -> SiteLabel.NO_RED_FLAGS
+            allowlisted && dns.resolved && !tls.failed -> SiteLabel.LEGIT
+            dns.resolved && !tls.failed -> SiteLabel.NO_RED_FLAGS
             else -> SiteLabel.NOT_VERIFIED
         }
         val label = if (lookalikeOf != null && judged == SiteLabel.NOT_VERIFIED) SiteLabel.SUSPICIOUS else judged
-        val why = whyLine(label, rdap, lists, dns, tls, lookalikeOf, allowlisted, shortener, telegramLogin)
+        val why = whyLine(label, rdap, lists, dns, tls, lookalikeOf, allowlisted, redirector, destinationOpen, telegramLogin, punycode, badRedirect)
         SiteReport(startUrl, finalUrl, host, label, checks, redirects.chain.ifEmpty { listOf(startUrl) }, why)
     }
 
@@ -288,22 +297,34 @@ class SiteVerdictEngine(
         tls: TlsAnswer,
         lookalikeOf: String?,
         allowlisted: Boolean,
-        shortener: Boolean,
+        redirector: Boolean,
+        destinationOpen: Boolean,
         telegramLogin: Boolean,
+        punycode: Boolean,
+        badRedirect: Boolean,
     ): String {
         val parts = mutableListOf<String>()
+        if (label == SiteLabel.NO_RED_FLAGS) parts += "No red flags found"
+        if (label == SiteLabel.NO_RED_FLAGS && !allowlisted) parts += "not on safe list"
         if (lookalikeOf != null) parts += "Copycat of $lookalikeOf"
+        if (punycode) parts += "punycode hostname"
         if (allowlisted && label == SiteLabel.LEGIT) parts += "Allowlisted (Pandora safe list)"
         if (telegramLogin) parts += "Official Telegram login URL"
-        if (shortener) parts += "shortened/redirect link"
+        if (redirector) parts += "shortened/redirect link"
+        if (destinationOpen) parts += "destination not resolved"
+        else if (redirector) parts += "destination judged"
         rdap.ageDays?.let { days ->
             parts += if (days >= 365) "Domain ${days / 365} yrs old" else "registered $days days ago"
         }
         if (lists.hit != null) parts += "scam-list hit ${lists.hit}"
         else if (lists.checked) parts += "no scam-list hits"
         else parts += lists.detail
-        if (dns.resolved) parts += "DNS ok" else parts += dns.detail
-        if (tls.issuer != null) parts += "cert OK"
+        if (dns.nxdomain) parts += "NXDOMAIN"
+        else if (dns.resolved) parts += "DNS ok"
+        else parts += dns.detail
+        if (tls.failed && label == SiteLabel.SUSPICIOUS) parts += tls.detail.ifBlank { "TLS anomaly" }
+        else if (tls.issuer != null) parts += "cert OK"
+        if (badRedirect) parts += "risky redirect chain"
         if (label == SiteLabel.NOT_VERIFIED && lookalikeOf == null) parts += "Not verified yet · retry queued"
         if (parts.isEmpty()) parts += label.name
         return parts.joinToString(" · ")
@@ -333,11 +354,10 @@ class SiteVerdictEngine(
         }
     }
 
-    private fun isShortenerLink(url: String): Boolean {
+    private fun isRedirector(url: String): Boolean {
         val host = Extractor.coalesceHost(url)
         val path = url.substringAfter(host, "").substringBefore('?').trim('/')
-        val short = host in setOf("bit.ly", "t.co", "t.me", "telegram.me", "tinyurl.com", "goo.gl", "youtu.be")
-        return short && path.isNotEmpty()
+        return Extractor.isRedirectorHost(host) && path.isNotEmpty()
     }
 
     private fun isTelegramLogin(url: String): Boolean {

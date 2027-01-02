@@ -17,7 +17,6 @@ object SiteAllowlist {
         "coinbase.com",
         "instagram.com",
         "youtube.com",
-        "youtu.be",
         "x.com",
         "twitter.com",
         "tiktok.com",

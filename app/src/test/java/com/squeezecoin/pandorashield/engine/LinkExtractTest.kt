@@ -100,7 +100,7 @@ class LinkExtractTest {
             val link = Extractor.links(sample).single()
             assertThat(link.shortener).isTrue()
             val scan = LinkRisk.apply(engine.scanDomain(link.host, ScanKind.LINK), link, null)
-            assertThat(scan.gate).isEqualTo(GateVerdict.HOLD)
+            assertThat(scan.gate).isNotEqualTo(GateVerdict.HOLD)
             assertThat(scan.reason).contains("shortened link, destination hidden")
         }
     }

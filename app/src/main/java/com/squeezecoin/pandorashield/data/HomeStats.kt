@@ -130,11 +130,12 @@ object HomeStats {
     }
 
     fun linkVerdict(row: ReceiptEntity): String = when (row.headline) {
-        "Legit", "Suspicious", "Scam-Blocked", "Not verified yet" -> row.headline
+        "Legit", "No red flags found", "Suspicious", "Scam-Blocked", "Not verified yet" -> row.headline
         else -> when (row.gate) {
             "BLOCK" -> "Scam-Blocked"
             "HOLD" -> "Suspicious"
             "INCOMPLETE" -> "Not verified yet"
+            "CLEAR" -> "No red flags found"
             else -> "Legit"
         }
     }
@@ -143,7 +144,7 @@ object HomeStats {
         val why = row.reason.substringAfter("WHY: ", missingDelimiterValue = "")
         val line = if (why.isNotBlank()) {
             why.substringBefore(" · Sender:").substringBefore(". Legit").substringBefore(". Suspicious")
-                .substringBefore(". Scam-Blocked").ifBlank { row.reason }
+                .substringBefore(". Scam-Blocked").substringBefore(". No red flags found").ifBlank { row.reason }
         } else {
             row.reason
         }

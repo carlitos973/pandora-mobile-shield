@@ -29,7 +29,13 @@ object Extractor {
     private val SHORTENERS = setOf(
         "bit.ly", "t.co", "t.me", "telegram.me", "tinyurl.com", "goo.gl", "ow.ly", "is.gd", "buff.ly", "cutt.ly",
         "rebrand.ly", "shorturl.at", "rb.gy", "t.ly", "v.gd", "tiny.cc", "lnkd.in", "s.id", "trib.al",
+        "youtu.be",
     )
+
+    fun isRedirectorHost(host: String): Boolean {
+        val h = normalizeHost(host)
+        return SHORTENERS.any { h == it || h.endsWith(".$it") }
+    }
     private val ZERO_WIDTH = Regex("[\\u200B\\u200C\\u200D\\u2060\\uFEFF\\u00AD]")
     private val LOOKALIKE = mapOf(
         'а' to 'a', 'е' to 'e', 'о' to 'o', 'р' to 'p', 'с' to 'c', 'у' to 'y', 'х' to 'x',

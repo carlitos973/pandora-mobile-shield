@@ -156,6 +156,7 @@ object AlertPoster {
             GateVerdict.BLOCK -> 0xFFFF5C5C.toInt()
             GateVerdict.HOLD, GateVerdict.INCOMPLETE -> 0xFFFFA94D.toInt()
             GateVerdict.PASS -> 0xFF51CF66.toInt()
+            GateVerdict.CLEAR -> 0xFFB7C0B0.toInt()
             GateVerdict.ISSUER -> 0xFF3D7EFF.toInt()
         }
         val channel = if (headsUp) PandoraApp.CH_ALERTS else PandoraApp.CH_CALLS_QUIET

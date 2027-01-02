@@ -297,7 +297,7 @@ class ShieldRepository(private val context: Context) {
                 reason = cleanedReason,
                 headline = result.headline,
                 json = json.toString(),
-                flagged = result.gate.name != "PASS",
+                flagged = result.gate.name == "HOLD" || result.gate.name == "BLOCK",
             ),
         )
     }
@@ -325,7 +325,12 @@ class ShieldRepository(private val context: Context) {
             headline = report.headline(),
             pandoraVerdict = com.squeezecoin.pandorashield.engine.VerdictMapper.pandoraFromGate(report.gate()),
             reason = "WHY: ${report.why.ifBlank { report.receiptText() }}",
-            nextStep = if (report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT) "No action." else "Do not open this link until you trust the site.",
+            nextStep = when (report.label) {
+                com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT -> "No action."
+                com.squeezecoin.pandorashield.engine.SiteLabel.NO_RED_FLAGS ->
+                    "No red flags found. This host is not on the Pandora safe list."
+                else -> "Do not open this link until you trust the site."
+            },
             flags = emptyList(),
         )
         val applied = com.squeezecoin.pandorashield.engine.LinkRisk.apply(base, link, sender)
@@ -467,7 +472,7 @@ class ShieldRepository(private val context: Context) {
         val eng = localEngine()
         val (json, _) = eng.receiptFor(result)
         json.put("source_kind", existing.sourceKind)
-        json.put("flagged", result.gate.name != "PASS")
+        json.put("flagged", result.gate.name == "HOLD" || result.gate.name == "BLOCK")
         if (!packageName.isNullOrBlank()) json.put("package_name", packageName)
         val hash = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceipt(json)
         val updated = existing.copy(
@@ -478,7 +483,7 @@ class ShieldRepository(private val context: Context) {
             reason = result.reason,
             headline = result.headline,
             json = json.toString(),
-            flagged = result.gate.name != "PASS",
+            flagged = result.gate.name == "HOLD" || result.gate.name == "BLOCK",
             packageName = packageName ?: existing.packageName,
         )
         db.receipts().insert(updated)
@@ -579,7 +584,7 @@ class ShieldRepository(private val context: Context) {
     ): ReceiptEntity {
         val (json, hash) = eng.receiptFor(result)
         json.put("source_kind", sourceKind)
-        json.put("flagged", result.gate.name != "PASS")
+        json.put("flagged", result.gate.name == "HOLD" || result.gate.name == "BLOCK")
         if (!inputSource.isNullOrBlank()) com.squeezecoin.pandorashield.engine.ReceiptInputSource.stamp(json, inputSource)
         if (!packageName.isNullOrBlank()) json.put("package_name", packageName)
         val canonHash = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceipt(json)
@@ -594,7 +599,7 @@ class ShieldRepository(private val context: Context) {
             headline = result.headline,
             json = json.toString(),
             sourceKind = sourceKind,
-            flagged = result.gate.name != "PASS",
+            flagged = result.gate.name == "HOLD" || result.gate.name == "BLOCK",
             dedupeKey = dedupeKey,
             capabilityBadge = if (sourceKind == "PSTN_CALL" || sourceKind == "DNS") "CAN_BLOCK" else "WARN_ONLY",
             packageName = packageName,

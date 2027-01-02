@@ -309,7 +309,7 @@ class PandoraEngine(
     }
 
     private fun worst(results: List<ScanResult>): ScanResult {
-        val rank = mapOf(GateVerdict.BLOCK to 5, GateVerdict.HOLD to 4, GateVerdict.INCOMPLETE to 3, GateVerdict.ISSUER to 2, GateVerdict.PASS to 1)
+        val rank = mapOf(GateVerdict.BLOCK to 5, GateVerdict.HOLD to 4, GateVerdict.INCOMPLETE to 3, GateVerdict.ISSUER to 2, GateVerdict.CLEAR to 1, GateVerdict.PASS to 1)
         return results.maxBy { rank[it.gate] ?: 0 }
     }
 

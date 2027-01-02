@@ -64,7 +64,7 @@ fun LinksScannedScreen(
 internal fun verdictColor(verdict: String) = when (verdict) {
     "Scam-Blocked" -> BlockRed
     "Suspicious" -> HoldAmber
-    "Not verified yet" -> Mute
+    "Not verified yet", "No red flags found" -> Mute
     "Legit" -> PassGreen
     else -> Cream
 }

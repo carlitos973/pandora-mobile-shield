@@ -195,6 +195,7 @@ class LinkScannerService : NotificationListenerService() {
                         com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "scanned app=$appLabel url=${link.url} verdict=${report.headline()}")
                         if (ListenerBindGate.raiseAlert(silent) &&
                             report.label != com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT &&
+                            report.label != com.squeezecoin.pandorashield.engine.SiteLabel.NO_RED_FLAGS &&
                             report.label != com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED
                         ) {
                             AlertPoster.postLinkAlert(this@LinkScannerService, appLabel, sender, link.url, report.headline(), result.reason, receipt.receiptId)

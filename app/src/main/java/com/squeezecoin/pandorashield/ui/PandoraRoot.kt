@@ -327,10 +327,11 @@ fun VerdictCard(result: ScanResult) {
     val color = when (result.gate.name) {
         "BLOCK" -> BlockRed
         "HOLD", "INCOMPLETE" -> HoldAmber
+        "CLEAR" -> Mute
         "ISSUER" -> Color(0xFF3D7EFF)
         else -> PassGreen
     }
-    val ink = if (result.gate.name == "ISSUER") Cream else Color(0xFF10140A)
+    val ink = if (result.gate.name == "ISSUER" || result.gate.name == "CLEAR") Cream else Color(0xFF10140A)
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(colors = CardDefaults.cardColors(containerColor = color), shape = RoundedCornerShape(16.dp)) {
@@ -769,6 +770,7 @@ private fun ReceiptRow(row: ReceiptEntity, onOpen: () -> Unit = {}) {
     val color = when (row.gate) {
         "BLOCK" -> BlockRed
         "HOLD", "INCOMPLETE" -> HoldAmber
+        "CLEAR" -> Mute
         "ISSUER" -> Color(0xFF3D7EFF)
         else -> PassGreen
     }
@@ -1024,6 +1026,7 @@ private fun HomeStatRow(
     val verdictColor = when (row.gate) {
         "BLOCK" -> BlockRed
         "HOLD", "INCOMPLETE" -> HoldAmber
+        "CLEAR" -> Mute
         else -> PassGreen
     }
     Card(
@@ -1039,7 +1042,7 @@ private fun HomeStatRow(
                     val linkColor = when (HomeStats.linkVerdict(row)) {
                         "Scam-Blocked" -> BlockRed
                         "Suspicious" -> HoldAmber
-                        "Not verified yet" -> Mute
+                        "Not verified yet", "No red flags found" -> Mute
                         else -> PassGreen
                     }
                     Text(HomeStats.linkVerdict(row), color = linkColor, fontWeight = FontWeight.Bold)
