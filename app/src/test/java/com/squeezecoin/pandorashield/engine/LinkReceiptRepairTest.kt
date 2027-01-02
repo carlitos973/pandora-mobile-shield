@@ -25,6 +25,47 @@ class LinkReceiptRepairTest {
         assertThat(HomeStats.linkWhy(stale)).contains("Not verified yet")
     }
 
+    @Test
+    fun feedsLoadingAndRetryQueuedRowsAreQueuedAndClearedAfterRecheck() {
+        val loading = receipt(
+            "load-ig",
+            "NOTIFY_LINK",
+            "https://instagram.com/reel/abc",
+            "Not verified yet",
+            "WHY: feeds loading · DNS ok · cert OK · Not verified yet · retry queued",
+            "INCOMPLETE",
+        )
+        val copycat = receipt(
+            "load-ogi",
+            "NOTIFY_LINK",
+            "https://oginstagram.com/reel/Dhp1CtDiSXF",
+            "Suspicious",
+            "WHY: Copycat of instagram.com · feeds loading · DNS ok · cert OK",
+            "HOLD",
+        )
+        val pending = LinkReceiptRepair.pending(listOf(loading, copycat))
+        assertThat(pending.map { it.receiptId }).containsExactly("load-ig", "load-ogi")
+
+        val rechecked = loading.copy(
+            headline = "Legit",
+            gate = "PASS",
+            reason = LinkReceiptRepair.clearLoadingLabels(
+                "WHY: Allowlisted (Pandora safe list) · feeds loading · retry queued · DNS ok",
+                "Legit",
+                "PASS",
+            ),
+        )
+        assertThat(rechecked.reason).doesNotContain("feeds loading")
+        assertThat(rechecked.reason).doesNotContain("retry queued")
+        assertThat(HomeStats.linkWhy(rechecked)).doesNotContain("feeds loading")
+        assertThat(HomeStats.linkWhy(rechecked)).doesNotContain("retry queued")
+        assertThat(HomeStats.linkWhy(copycat.copy(
+            reason = "WHY: Copycat of instagram.com · no scam-list hits · DNS ok",
+            headline = "Suspicious",
+            gate = "HOLD",
+        ))).contains("Copycat of instagram.com")
+    }
+
     private fun receipt(
         id: String,
         source: String,

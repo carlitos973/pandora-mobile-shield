@@ -11,7 +11,28 @@ object LinkReceiptRepair {
     fun needsRejudge(row: ReceiptEntity): Boolean {
         if (!HomeStats.isLinkScan(row)) return false
         if (row.headline == "Not verified yet" || row.gate == "INCOMPLETE") return true
-        return row.reason.contains("Not verified yet")
+        return row.reason.contains("Not verified yet") ||
+            row.reason.contains("feeds loading") ||
+            row.reason.contains("retry queued")
+    }
+
+    fun staleLoadingReason(reason: String): Boolean =
+        reason.contains("feeds loading") || reason.contains("retry queued")
+
+    fun clearLoadingLabels(reason: String, headline: String, gate: String): String {
+        if (headline == "Not verified yet" || gate == "INCOMPLETE") return reason
+        return reason
+            .replace(" · feeds loading", "")
+            .replace("feeds loading · ", "")
+            .replace("feeds loading", "")
+            .replace(" · retry queued", "")
+            .replace("retry queued · ", "")
+            .replace("retry queued", "")
+            .replace(" · Not verified yet", "")
+            .replace("Not verified yet · ", "")
+            .replace("  ", " ")
+            .trim()
+            .trim('·', ' ')
     }
 
     fun pending(rows: List<ReceiptEntity>): List<ReceiptEntity> = rows.filter { needsRejudge(it) }

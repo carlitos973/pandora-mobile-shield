@@ -119,6 +119,22 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         feedMutex.withLock { loadCachedFeedsLocked() }
     }
 
+    fun feedsNonEmpty(): Boolean = listsReady && (listHosts.isNotEmpty() || whitelist.isNotEmpty())
+
+    suspend fun awaitFeedsReady(timeoutMs: Long = 60_000): Boolean = withContext(Dispatchers.IO) {
+        val started = System.currentTimeMillis()
+        while (System.currentTimeMillis() - started < timeoutMs) {
+            if (feedsNonEmpty()) return@withContext true
+            feedMutex.withLock { loadCachedFeedsLocked() }
+            if (feedsNonEmpty()) return@withContext true
+            kotlinx.coroutines.delay(100)
+        }
+        feedsNonEmpty()
+    }
+
+    fun feedReadyLine(elapsedMs: Long): String =
+        "feeds ready blocked=${listHosts.size} whitelist=${whitelist.size} ms=$elapsedMs"
+
     override suspend fun lists(host: String): ListAnswer = withContext(Dispatchers.IO) {
         feedMutex.withLock { loadCachedFeedsLocked() }
         if (!listsReady) return@withContext ListAnswer(null, false, if (feedsLoading) "feeds loading" else "list unavailable")
@@ -151,7 +167,8 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     @Volatile private var feedsLoading = false
     @Volatile private var feedStatus = "feeds loading"
     private val feedMutex = Mutex()
-    @Volatile internal var feedFetcher: (String) -> String? = { url -> get(url, "*/*") }
+    private val defaultFetcher: (String) -> String? = { url -> get(url, "*/*") }
+    @Volatile internal var feedFetcher: (String) -> String? = defaultFetcher
 
     internal fun markFeedsStaleForTest() {
         listLoadedAt = 0L
@@ -181,9 +198,9 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         }
         listHosts = loaded.blocked
         whitelist = loaded.allowed
-        listsReady = true
+        listsReady = listHosts.isNotEmpty() || whitelist.isNotEmpty()
         listLoadedAt = fresh
-        feedStatus = "feeds ready"
+        feedStatus = if (listsReady) "feeds ready" else "list unavailable"
     }
 
     private fun restoreDiskFeeds(dir: java.io.File?) {
@@ -210,16 +227,20 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         val allowed = mutableSetOf<String>()
         var any = false
         LIST_URLS.forEachIndexed { index, url ->
-            val body = feedFetcher(url) ?: return@forEachIndexed
-            any = true
             val file = dir?.let { java.io.File(it, "feed-$index.txt") }
+            val saved = try {
+                if (file != null) saveFeed(url, file) else feedFetcher(url) != null
+            } catch (oom: OutOfMemoryError) {
+                markFeedUnavailable("feed-$index.txt", oom)
+                false
+            } catch (error: Throwable) {
+                markFeedUnavailable("feed-$index.txt", error)
+                false
+            }
+            if (!saved) return@forEachIndexed
+            any = true
             val parsed = try {
-                if (file != null) {
-                    file.writeText(body)
-                    parseFeedFile(file, url)
-                } else {
-                    parseFeed(url, body)
-                }
+                if (file != null) parseFeedFile(file, url) else FeedHosts(emptySet())
             } catch (oom: OutOfMemoryError) {
                 markFeedUnavailable("feed-$index.txt", oom)
                 FeedHosts(emptySet())
@@ -235,11 +256,11 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         if (any && !(emptyDownload && hadGoodCache)) {
             whitelist = allowed
             listHosts = hosts
-            listsReady = true
+            listsReady = hosts.isNotEmpty() || allowed.isNotEmpty()
             listLoadedAt = System.currentTimeMillis()
             stamp?.writeText(listLoadedAt.toString())
+            feedStatus = if (listsReady) "feeds ready" else "list unavailable"
             dir?.let { writeCompactHosts(it, hosts, allowed) }
-            feedStatus = "feeds ready"
         } else {
             if (!hadGoodCache) restoreDiskFeeds(dir)
             val kept = listHosts.isNotEmpty() || whitelist.isNotEmpty()
@@ -333,6 +354,30 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
 
     private fun resolve(base: String, location: String): String =
         if (location.startsWith("http")) location else URL(URL(base), location).toString()
+
+    private fun saveFeed(url: String, file: java.io.File): Boolean {
+        if (feedFetcher !== defaultFetcher) {
+            val body = feedFetcher(url) ?: return false
+            file.outputStream().bufferedWriter().use { writer -> writer.write(body) }
+            return true
+        }
+        return downloadTo(url, file)
+    }
+
+    private fun downloadTo(url: String, file: java.io.File): Boolean {
+        return try {
+            val request = Request.Builder().url(url).header("Accept", "*/*").get().build()
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return false
+                val body = response.body ?: return false
+                file.outputStream().use { output -> body.byteStream().copyTo(output) }
+                true
+            }
+        } catch (error: Exception) {
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "fetch failed url=$url ${error.message}")
+            false
+        }
+    }
 
     private fun get(url: String, accept: String, client: OkHttpClient = http): String? {
         return try {

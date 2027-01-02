@@ -31,9 +31,11 @@ class PandoraApp : Application() {
             try {
                 repo.refreshScamFeeds()
                 repo.rejudgeUnverifiedLinks()
+                repo.retryUnverifiedNow()
                 while (true) {
                     kotlinx.coroutines.delay(24 * 60 * 60 * 1000L)
                     repo.refreshScamFeeds()
+                    repo.retryUnverifiedNow()
                 }
             } catch (error: Throwable) {
                 ShieldLog.e("Scam feed refresh failed", error as? Exception ?: Exception(error))

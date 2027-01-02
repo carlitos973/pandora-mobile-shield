@@ -153,7 +153,8 @@ object HomeStats {
             line
         }
         val copycat = Regex("""Copycat of [^·]+""").find(row.reason)?.value?.trim()
-        return if (!copycat.isNullOrBlank() && !withRetry.contains(copycat)) "$copycat · $withRetry" else withRetry
+        val shown = if (!copycat.isNullOrBlank() && !withRetry.contains(copycat)) "$copycat · $withRetry" else withRetry
+        return com.squeezecoin.pandorashield.engine.LinkReceiptRepair.clearLoadingLabels(shown, row.headline, row.gate)
     }
 
     fun notificationLinksFound(row: ReceiptEntity): String {

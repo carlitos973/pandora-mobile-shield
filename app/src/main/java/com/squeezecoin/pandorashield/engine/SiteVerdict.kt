@@ -101,6 +101,12 @@ class SiteVerdictEngine(
         inflight.values.forEach { it.cancel() }
     }
 
+    fun dropLoadingCache() {
+        cache.entries.removeIf { entry ->
+            entry.value.second.why.contains("feeds loading") || entry.value.second.label == SiteLabel.NOT_VERIFIED
+        }
+    }
+
     fun cached(host: String): SiteReport? {
         val hit = cache[Extractor.coalesceHost(host)] ?: return null
         if (nowMs() - hit.first >= CACHE_MS) return null
@@ -110,7 +116,15 @@ class SiteVerdictEngine(
     suspend fun verify(url: String): SiteReport {
         val host = Extractor.coalesceHost(url)
         val cached = cache[host]
-        if (cached != null && nowMs() - cached.first < CACHE_MS) return cached.second.copy(url = url)
+        if (cached != null && nowMs() - cached.first < CACHE_MS) {
+            val stale = lookup.feedsReady() && (
+                cached.second.label == SiteLabel.NOT_VERIFIED ||
+                    cached.second.why.contains("feeds loading") ||
+                    cached.second.why.contains("retry queued")
+                )
+            if (!stale) return cached.second.copy(url = url)
+            cache.remove(host)
+        }
 
         val copycat = lookalikeBrand(url, host)
         if (copycat != null && !lookup.feedsReady()) {
@@ -134,7 +148,9 @@ class SiteVerdictEngine(
                             else unverified(url, host, "Not verified yet")
                         }
                     }
-                    if (report.label != SiteLabel.NOT_VERIFIED) cache[host] = nowMs() to report
+                    if (report.label != SiteLabel.NOT_VERIFIED && !report.why.contains("feeds loading")) {
+                        cache[host] = nowMs() to report
+                    }
                     report
                 } finally {
                     inflight.remove(host)
@@ -171,7 +187,7 @@ class SiteVerdictEngine(
                         timed("TLS", startHost, tlsTimeoutMs) { lookup.tls(startHost) }.also { partial.tls = it }
                     }
                     val listDeferred = async {
-                        timed("lists", startHost, 500) { lookup.lists(startHost) }.also { partial.lists = it }
+                        timed("lists", startHost, 3_000) { lookup.lists(startHost) }.also { partial.lists = it }
                     }
                     redirectDeferred.await()
                     dnsDeferred.await()
@@ -193,7 +209,7 @@ class SiteVerdictEngine(
         val dns = partial.dns ?: DnsAnswer(false, false, "DNS timeout", failed = true)
         val rdap = partial.rdap ?: RdapAnswer(null, null, true, "RDAP timeout")
         val tls = partial.tls ?: TlsAnswer(null, null, true, "TLS timeout")
-        val lists = partial.lists ?: ListAnswer(null, false, "feeds loading")
+        val lists = partial.lists ?: ListAnswer(null, false, if (lookup.feedsReady()) "list timeout" else "feeds loading")
         val safe = partial.safe ?: SafeBrowsingAnswer(false, "Safe Browsing timeout")
         val lookalikeOf = copycat ?: lookalikeBrand(finalUrl, host) ?: lookalikeBrand(startUrl, startHost)
         val shortener = isShortenerLink(startUrl)

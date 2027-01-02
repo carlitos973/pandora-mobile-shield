@@ -15,6 +15,7 @@ import com.squeezecoin.pandorashield.engine.ScanKind
 import com.squeezecoin.pandorashield.engine.ScanResult
 import com.squeezecoin.pandorashield.engine.TokenVitalsClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -173,6 +174,9 @@ class ShieldRepository(private val context: Context) {
         cap = REJUDGE_CAP,
         verify = { url -> verifySite(url) },
     )
+    private val retryScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO,
+    )
 
     init {
         lookupScope.launch {
@@ -195,36 +199,79 @@ class ShieldRepository(private val context: Context) {
     fun verifySiteLater(url: String, onDone: suspend (com.squeezecoin.pandorashield.engine.SiteReport) -> Unit) {
         verifyQueue.submit(url) { report ->
             onDone(report)
-            if (report.label == com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED) {
-                retryUnverified(url, onDone)
+            if (needsRetry(report)) {
+                retryScope.launch { retryUnverified(url, onDone) }
             }
         }
     }
+
+    private fun needsRetry(report: com.squeezecoin.pandorashield.engine.SiteReport): Boolean =
+        report.label == com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED ||
+            report.why.contains("feeds loading") ||
+            report.why.contains("retry queued")
 
     private suspend fun retryUnverified(
         url: String,
         onDone: suspend (com.squeezecoin.pandorashield.engine.SiteReport) -> Unit,
     ) {
-        for (wait in listOf(30_000L, 120_000L, 600_000L)) {
+        val host = com.squeezecoin.pandorashield.engine.Extractor.coalesceHost(url).ifBlank { url }
+        listOf(30_000L, 120_000L, 600_000L).forEachIndexed { index, wait ->
             kotlinx.coroutines.delay(wait + (0..1500).random())
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "retry host=$host attempt=${index + 1}")
+            if (!liveLookup.feedsNonEmpty()) liveLookup.awaitFeedsReady(5_000)
+            siteEngine.dropLoadingCache()
             val retry = try {
                 verifySite(url)
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 null
-            } ?: continue
+            } ?: run {
+                com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "retry host=$host attempt=${index + 1} outcome=failed")
+                return@forEachIndexed
+            }
             onDone(retry)
-            if (retry.label != com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED) break
+            com.squeezecoin.pandorashield.engine.PandoraLog.i(
+                "PandoraLink",
+                "retry host=$host attempt=${index + 1} outcome=${retry.headline()} why=${retry.why}",
+            )
+            if (!needsRetry(retry)) return
+        }
+    }
+
+    suspend fun retryUnverifiedNow() = withContext(Dispatchers.IO) {
+        if (!liveLookup.feedsNonEmpty()) return@withContext
+        siteEngine.dropLoadingCache()
+        val rows = com.squeezecoin.pandorashield.engine.LinkReceiptRepair.pending(db.receipts().all())
+        rows.forEach { row ->
+            val url = row.subject
+            val host = com.squeezecoin.pandorashield.engine.Extractor.coalesceHost(url).ifBlank { url }
+            val link = com.squeezecoin.pandorashield.engine.LinkReceiptRepair.foundLink(url)
+            val sender = HomeStats.linkSender(row)
+            rejudgeQueue.submit(url) { report ->
+                com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "retry host=$host attempt=0")
+                val result = siteScanResult(report, link, sender)
+                replaceLinkScan(row.receiptId, result, row.packageName.orEmpty())
+                com.squeezecoin.pandorashield.engine.PandoraLog.i(
+                    "PandoraLink",
+                    "retry host=$host attempt=0 outcome=${report.headline()} why=${report.why}",
+                )
+            }
         }
     }
 
     suspend fun replaceLinkScan(receiptId: String, result: ScanResult, packageName: String) = withContext(Dispatchers.IO) {
         val existing = db.receipts().byId(receiptId) ?: return@withContext
         val eng = localEngine()
-        val (json, _) = eng.receiptFor(result)
+        val cleanedReason = com.squeezecoin.pandorashield.engine.LinkReceiptRepair.clearLoadingLabels(
+            result.reason,
+            result.headline,
+            result.gate.name,
+        )
+        val (json, _) = eng.receiptFor(result.copy(reason = cleanedReason))
         json.put("source_kind", "NOTIFY_LINK")
         json.put("package_name", packageName)
+        json.put("reason", cleanedReason)
         val hash = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceipt(json)
         db.receipts().insert(
             existing.copy(
@@ -232,7 +279,7 @@ class ShieldRepository(private val context: Context) {
                 gate = result.gate.name,
                 pandoraVerdict = result.pandoraVerdict,
                 subject = result.subject,
-                reason = result.reason,
+                reason = cleanedReason,
                 headline = result.headline,
                 json = json.toString(),
                 flagged = result.gate.name != "PASS",
@@ -430,15 +477,37 @@ class ShieldRepository(private val context: Context) {
     }
 
     suspend fun rejudgeUnverifiedLinks() = withContext(Dispatchers.IO) {
-        ensureFeedsLoaded()
+        val started = System.currentTimeMillis()
+        refreshScamFeeds()
+        val ready = liveLookup.awaitFeedsReady()
+        if (!ready) {
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "feeds not ready, rejudge deferred")
+            return@withContext
+        }
+        siteEngine.dropLoadingCache()
+        com.squeezecoin.pandorashield.engine.PandoraLog.i(
+            "PandoraLink",
+            liveLookup.feedReadyLine(System.currentTimeMillis() - started),
+        )
         val rows = com.squeezecoin.pandorashield.engine.LinkReceiptRepair.pending(db.receipts().all())
-        rows.forEach { row ->
-            val url = row.subject
-            val link = com.squeezecoin.pandorashield.engine.LinkReceiptRepair.foundLink(url)
-            val sender = HomeStats.linkSender(row)
-            rejudgeQueue.submit(url) { report ->
-                val result = siteScanResult(report, link, sender)
-                replaceLinkScan(row.receiptId, result, row.packageName.orEmpty())
+        rows.chunked(REJUDGE_CAP).forEach { chunk ->
+            kotlinx.coroutines.coroutineScope {
+                chunk.map { row ->
+                    launch {
+                        val url = row.subject
+                        val link = com.squeezecoin.pandorashield.engine.LinkReceiptRepair.foundLink(url)
+                        val sender = HomeStats.linkSender(row)
+                        val report = verifySite(url)
+                        replaceLinkScan(row.receiptId, siteScanResult(report, link, sender), row.packageName.orEmpty())
+                        if (needsRetry(report)) {
+                            retryScope.launch {
+                                retryUnverified(url) { next ->
+                                    replaceLinkScan(row.receiptId, siteScanResult(next, link, sender), row.packageName.orEmpty())
+                                }
+                            }
+                        }
+                    }
+                }.forEach { it.join() }
             }
         }
     }
