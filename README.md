@@ -52,6 +52,42 @@ Then, in the app onboarding (or later in Settings):
 
 Optional: grant Contacts only if you enable the non-contacts call filter.
 
+## Permissions & network
+
+Notification bodies are scanned on the phone. The notification listener reads the posted title and text locally to find links, contract addresses, and VoIP calls. Message bodies are not uploaded. Call screening matches the incoming number against contacts stored on the phone, including E.164 and national forms, and does not send the contact list off the device. VoIP trust uses the same on-device contact, synced-account, known-DM, and trusted-handle checks.
+
+### Permissions
+
+| Permission | Why |
+| --- | --- |
+| `INTERNET` | Link checks, threat-list refresh, DNS-over-HTTPS, and token lookups. |
+| `ACCESS_NETWORK_STATE` | See whether a network path exists before those lookups. |
+| `FOREGROUND_SERVICE` | Keep the local DNS shield running while it is on. |
+| `FOREGROUND_SERVICE_SPECIAL_USE` | Declare that foreground service as the local DNS filter. |
+| `POST_NOTIFICATIONS` | Show call, link, and shield notifications. |
+| `RECEIVE_BOOT_COMPLETED` | Restart the DNS shield after reboot if it was left on. |
+| `READ_CONTACTS` | Match a caller to a saved contact on the phone. |
+| `READ_PHONE_STATE` | Observe call state so the call banner stays up while ringing and dismisses on answer or idle. |
+| `CAMERA` | Scan a QR code or photograph a printed contract address. |
+| `SYSTEM_ALERT_WINDOW` | Draw the call banner over the ringing screen. |
+
+The manifest also uses system bind permissions on its own services: `BIND_VPN_SERVICE`, `BIND_NOTIFICATION_LISTENER_SERVICE`, `BIND_SCREENING_SERVICE`, and `BIND_QUICK_SETTINGS_TILE`. Those are not user-granted runtime permissions.
+
+### Hosts
+
+The app contacts these hosts only for the feature named:
+
+- Link and redirect checks: the link's own host, plus `rdap.org`, `cloudflare-dns.com`, and `dns.google`.
+- DNS shield upstream, only while the VPN shield is on: `1.1.1.1`, `8.8.8.8`, `9.9.9.9`.
+- Threat lists: `raw.githubusercontent.com` (MetaMask and ScamSniffer lists), `openphish.com`, `urlhaus.abuse.ch`, `data.phishtank.com`.
+- Token checks: `api.geckoterminal.com`, `api.dexscreener.com`, `lite-api.jup.ag`, `api.jup.ag`, `api.rugcheck.xyz`, and Solana RPC hosts `api.mainnet-beta.solana.com`, `api.mainnet.solana.com`, `solana-rpc.publicnode.com`, `rpc.ankr.com`, `solana.drpc.org`, `solana-mainnet.gateway.tatum.io`, `rpc.magicblock.app`.
+- Optional, only if you turn them on and enter a key: `safebrowsing.googleapis.com`, `pro-api.coingecko.com`, and the Pandora MCP URL you type in Settings.
+- Bug reports open the phone's email app addressed to `gitlawbmercenary@proton.me`. The app does not upload the report by itself.
+
+### Startup
+
+On launch, `PandoraApp` starts background work that refreshes the scam-domain feeds and rechecks stored links that were still unverified. That refresh contacts the threat-list hosts listed above. It does not upload notification text, contacts, or call history. No token lookup runs until you check a contract address.
+
 ## Paid and keyed services
 
 Local checks always run. Free GeckoTerminal vitals can be used for CA cards and are on by default; they need no API key. CoinGecko Pro and the Pandora MCP engine are **paid**. They stay behind a settings switch, default **off**, and are mocked in unit tests. Keys entered on the device are never committed. Do not put secrets in this repository.

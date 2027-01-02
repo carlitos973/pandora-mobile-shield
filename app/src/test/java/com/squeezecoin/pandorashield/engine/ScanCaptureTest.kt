@@ -71,13 +71,14 @@ class ScanCaptureTest {
     }
 
     @Test
-    fun fossScanStackReplacesMlKit() {
+    fun fossScanStackUsesZxingAndTesseract() {
         val gradle = listOf(
             java.io.File("build.gradle.kts"),
             java.io.File("app/build.gradle.kts"),
         ).first { it.exists() }.readText()
         assertThat(ScanCapture.usesFossScanStack(gradle)).isTrue()
-        assertThat(gradle).doesNotContain("com.google.mlkit")
+        assertThat(gradle).contains(ScanCapture.ZXING_CORE)
+        assertThat(gradle).contains(ScanCapture.TESSERACT)
         assertThat(java.io.File("src/main/assets/tessdata/eng.traineddata").takeIf { it.exists() }
             ?: java.io.File("app/src/main/assets/tessdata/eng.traineddata")).isNotNull()
         val trained = listOf(

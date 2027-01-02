@@ -83,5 +83,13 @@ Test:
 ## FOSS, size, and signing gates
 
 - versionName `1.0.1`, versionCode 26, applicationId `com.squeezecoin.pandorashield`: `app/build.gradle.kts:15`
-- No ML Kit, Play Services, or Firebase dependency in the Gradle files.
-- This pass did not rebuild or re-sign a release APK. The previous v1.0.1 release signing identity remains the existing release keystore.
+- Release scan stack: ZXing `com.google.zxing:core:3.5.3` and Tesseract `cz.adaptech.tesseract4android:tesseract4android:4.9.0`: `app/build.gradle.kts:128`
+- `releaseRuntimeClasspath` contains neither `com.google.mlkit`, `com.google.android.datatransport`, `play-services`, `firebase`, nor `clearcut`.
+- Merged release manifest contains neither `JobInfoSchedulerService` nor transport receivers.
+- Signed release APK: `com.squeezecoin.pandorashield`, versionName `1.0.1`, versionCode 26, `arm64-v8a`, 14,478,569 bytes.
+- Release cert SHA-256: `f8436d0941768514b0fa5d57a26f5f191903a7f83870997cdb62236fb2795bc8`.
+- R8 output still contains `MainActivity`, `AppDatabase`, `OkHttpClient`, `TessBaseAPI`, Leptonica, and ZXing `MultiFormatReader`.
+- Debug APK for device testing: `com.squeezecoin.pandorashield.debug`, versionName `1.0.1-debug`.
+- QR fixture `app/src/test/resources/fixtures/qr-squeeze-ca.png` decoded with ZXing to `AmSLebuF5rPu1GeWswy9TV5baQtQzKVsGGrK5raEbunt`. Test: `FossScanFixtureTest.qrFixtureDecodesWithZxing`.
+- Printed-CA fixture `app/src/test/resources/fixtures/printed-squeeze-ca.png` read with Tesseract and the bundled `tessdata_fast` model, and `ScanCapture` extracted the same CA. Test: `FossScanFixtureTest.printedCaFixtureReadsWithTesseractAndBundledTessdata`.
+- `testDebugUnitTest`: 276 tests, 0 failures, 0 errors, 0 skipped.
