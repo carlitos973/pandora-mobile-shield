@@ -41,6 +41,8 @@ object BugReportRedactor {
         out = PHONE.replace(out, "[redacted phone]")
         out = SEED.replace(out, "[redacted seed phrase]")
         out = OTP.replace(out, "[redacted code]")
+        out = Regex("""(?i)(key|token|auth|secret|sig)=[^&\s]+""").replace(out, "$1=[redacted]")
+        out = Regex("""\+[1-9]\d{7,14}""").replace(out, "[redacted phone]")
         return out
     }
 }

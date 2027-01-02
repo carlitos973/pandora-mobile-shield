@@ -36,7 +36,7 @@ class VoipV4kTest {
         )
         assertThat(named.notice!!.caller).isEqualTo("Squeeze Coin")
         assertThat(named.notice!!.missed).isFalse()
-        assertThat(appLabel.notice!!.caller).isEqualTo("Squeeze Coin")
+        assertThat(appLabel.notice!!.caller).isNotEqualTo("Squeeze Coin")
         assertThat(VoipCallParser.isAppLabel("Telegram", "Telegram")).isTrue()
         assertThat(CallAlert.voipTitle(missed = false, inContacts = false, app = "Telegram")).isEqualTo("Not trusted")
         assertThat(CallAlert.voipBody("Telegram", "Squeeze Coin")).isEqualTo("Telegram · Squeeze Coin")

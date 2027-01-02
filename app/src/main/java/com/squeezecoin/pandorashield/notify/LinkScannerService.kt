@@ -53,7 +53,6 @@ class LinkScannerService : NotificationListenerService() {
         if (!VoipCallParser.isKnownPackage(pkg)) return
         val key = sbn.key ?: sbn.id.toString()
         val pendingMissed = com.squeezecoin.pandorashield.call.ActiveVoipRings.onRemoved(pkg, key)
-        com.squeezecoin.pandorashield.call.ActiveVoipRings.forgetRemoved(pkg, key)
         val session = VoipRingSession.current(pkg)
         if (session != null && (session.key == key || session.key == sbn.id.toString() || category.equals("call", true))) {
             PandoraApp.instance.appScope.launch(com.squeezecoin.pandorashield.call.VoipCallSerial.dispatcher) {
@@ -105,16 +104,16 @@ class LinkScannerService : NotificationListenerService() {
     private fun handlePosted(sbn: StatusBarNotification, silent: Boolean = false) {
         val pkg = sbn.packageName ?: return
         val extras = sbn.notification.extras
-        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-        val titleBig = extras?.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
-        val body = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val title = extraText(extras, Notification.EXTRA_TITLE)
+        val titleBig = extraText(extras, Notification.EXTRA_TITLE_BIG)
+        val body = extraText(extras, Notification.EXTRA_TEXT)
         val messaging = messagingTexts(extras)
         val text = NotificationScanText.collect(
             title = title,
             text = body,
-            bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
-            subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
-            textLines = extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() }.orEmpty(),
+            bigText = extraText(extras, Notification.EXTRA_BIG_TEXT),
+            subText = extraText(extras, Notification.EXTRA_SUB_TEXT),
+            textLines = extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.mapNotNull { it?.toString() }.orEmpty(),
             messagingTexts = messaging,
             ticker = sbn.notification.tickerText?.toString(),
             actionUris = actionUris(sbn),
@@ -147,7 +146,7 @@ class LinkScannerService : NotificationListenerService() {
             callStyle = callStyle,
             ongoing = (sbn.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0,
             titleBig = titleBig,
-            conversationName = VoipConversationCache.latest(pkg),
+            conversationName = null,
             tag = sbn.tag,
             groupKey = sbn.groupKey ?: sbn.notification.group,
             hasAnswerIntent = extras?.containsKey("android.answerIntent") == true,
@@ -265,6 +264,14 @@ class LinkScannerService : NotificationListenerService() {
                 seenLive = app.repo.receiptsSeen(dedupe),
                 seenBind = app.repo.receiptsSeen(bindDedupe),
             )
+            if (settings.linkScanner && settings.caCheck && !silent) {
+                com.squeezecoin.pandorashield.engine.Extractor.solanaAddresses(text).forEach { mint ->
+                    val caKey = NotificationDedupe.linkKey(pkg, sbn.tag, sbn.id, mint)
+                    if (!app.repo.receiptsSeen(caKey)) {
+                        app.repo.scanAndStore(mint, com.squeezecoin.pandorashield.engine.ScanKind.CA, sourceKind = "NOTIFY_CA", dedupeKey = caKey, packageName = pkg)
+                    }
+                }
+            }
             if (settings.linkScanner && !silent) {
                 links.forEach { link ->
                     val linkKey = NotificationDedupe.linkKey(pkg, sbn.tag, sbn.id, link.url)
@@ -285,9 +292,8 @@ class LinkScannerService : NotificationListenerService() {
                         app.repo.replaceLinkScan(receipt.receiptId, result, pkg)
                         com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "scanned app=$appLabel url=${link.url} verdict=${report.headline()}")
                         if (ListenerBindGate.raiseAlert(silent) &&
-                            report.label != com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT &&
-                            report.label != com.squeezecoin.pandorashield.engine.SiteLabel.NO_RED_FLAGS &&
-                            report.label != com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED
+                            (result.gate == com.squeezecoin.pandorashield.engine.GateVerdict.HOLD ||
+                                result.gate == com.squeezecoin.pandorashield.engine.GateVerdict.BLOCK)
                         ) {
                             AlertPoster.postLinkAlert(this@LinkScannerService, appLabel, sender, link.url, report.headline(), result.reason, receipt.receiptId)
                         }
@@ -415,7 +421,7 @@ class LinkScannerService : NotificationListenerService() {
         } else {
             @Suppress("DEPRECATION") extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST)
         }
-        return list?.filterNotNull().orEmpty()
+        return list?.filterIsInstance<Person>().orEmpty()
     }
 
     private fun extraText(extras: android.os.Bundle?, key: String): String? {

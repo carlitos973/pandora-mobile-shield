@@ -27,7 +27,7 @@ object AlertPoster {
             context,
             "$verdict · $app",
             "$sender · $link\n$reason",
-            if (verdict == "Block") GateVerdict.BLOCK else GateVerdict.HOLD,
+            if (verdict.contains("Block", ignoreCase = true) || verdict.contains("Scam", ignoreCase = true)) GateVerdict.BLOCK else GateVerdict.HOLD,
             receiptId,
             headsUp = true,
             bigText = true,
@@ -53,6 +53,7 @@ object AlertPoster {
             notifyId = notifyId,
             trustPackage = packageName,
             trustName = caller,
+            callAlert = true,
         )
     }
 
@@ -140,6 +141,7 @@ object AlertPoster {
         notifyId: Int? = null,
         trustPackage: String? = null,
         trustName: String? = null,
+        callAlert: Boolean = false,
     ) {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -165,11 +167,11 @@ object AlertPoster {
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(if (headsUp) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_LOW)
-            .setCategory(if (headsUp) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_STATUS)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setOngoing(false)
-            .setTimeoutAfter(com.squeezecoin.pandorashield.call.VoipAlertPolicy.TIMEOUT_MS)
+            .setTimeoutAfter(if (callAlert) com.squeezecoin.pandorashield.call.VoipAlertPolicy.TIMEOUT_MS else 0L)
             .setContentIntent(pi)
             .setColor(color)
             .setOnlyAlertOnce(true)

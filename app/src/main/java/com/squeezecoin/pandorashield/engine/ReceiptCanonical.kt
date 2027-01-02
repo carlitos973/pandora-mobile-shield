@@ -89,13 +89,15 @@ object ReceiptCanonical {
         }
     }
 
-    private fun jsonNumber(d: Double): String {
+    internal fun jsonNumber(d: Double): String {
         if (d.isNaN() || d.isInfinite()) return "null"
-        return if (d == d.toLong().toDouble() && d in Long.MIN_VALUE.toDouble()..Long.MAX_VALUE.toDouble()) {
-            d.toLong().toString()
-        } else {
-            d.toString()
-        }
+        if (d == 0.0) return "0"
+        val exact = java.math.BigDecimal(d.toString()).stripTrailingZeros()
+        if (kotlin.math.abs(d) >= 1e-6 && kotlin.math.abs(d) < 1e21) return exact.toPlainString()
+        val digits = exact.unscaledValue().abs().toString()
+        val exponent = digits.length - 1 - exact.scale()
+        val mantissa = if (digits.length == 1) digits else digits.take(1) + "." + digits.drop(1)
+        return (if (d < 0) "-" else "") + mantissa + (if (exponent < 0) "e-" else "e+") + kotlin.math.abs(exponent)
     }
 
     fun jsonString(s: String): String {

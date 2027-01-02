@@ -11,7 +11,9 @@ object PandoraLog {
     fun i(tag: String, message: String) {
         record("$tag $message")
         try {
-            android.util.Log.i(tag, message)
+            if (com.squeezecoin.pandorashield.BuildConfig.DEBUG) {
+                android.util.Log.i(tag, message)
+            }
         } catch (_: Throwable) {
             println("$tag $message")
         }

@@ -13,6 +13,7 @@ object ShieldLog {
     private fun write(level: String, msg: String, err: Throwable?) {
         PandoraLog.record("$TAG $level $msg")
         try {
+            if (!com.squeezecoin.pandorashield.BuildConfig.DEBUG) return
             val log = Class.forName("android.util.Log")
             when (level) {
                 "E" -> log.getMethod("e", String::class.java, String::class.java, Throwable::class.java)

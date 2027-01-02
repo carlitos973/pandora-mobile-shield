@@ -122,7 +122,6 @@ object VoipCallHandler {
         val inContacts = friend.trusted
         if (!settings.shieldEnabled || !settings.callScreen || !settings.voipWarnings) {
             com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "skip pkg=${notice.packageName} shield=${settings.shieldEnabled} calls=${settings.callScreen} voip=${settings.voipWarnings}")
-            postAlert(context, notice, alertName, trusted = false, receiptId = null, alertId = session.alertId)
             return
         }
         val contactNumbers = contacts.flatMap { it.numbers }

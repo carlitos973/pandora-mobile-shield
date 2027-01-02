@@ -17,6 +17,11 @@ object SharedHosts {
         "gateway.pinata.cloud",
         "nftstorage.link",
         "w3s.link",
+        "blogspot.com",
+        "freedev.app",
+        "webflow.io",
+        "notion.site",
+        "gitbook.io",
     )
 
     fun matches(host: String): Boolean {

@@ -16,11 +16,11 @@
       "source": "https://x.com/teneo_protocol/status/2138254352716292525"
     },
     {"brand": "Coinbase", "token": "coinbase", "official": ["coinbase.com"], "handles": ["coinbase"], "source": "https://www.coinbase.com"},
-    {"brand": "Phantom", "token": "phantom", "official": ["phantom.app"], "handles": ["phantom"], "source": "https://phantom.app"},
+    {"brand": "Phantom", "token": "phantom", "official": ["phantom.app", "phantom.com"], "handles": ["phantom"], "source": "https://phantom.com"},
     {"brand": "Solflare", "token": "solflare", "official": ["solflare.com"], "handles": ["solflare"], "source": "https://www.solflare.com"},
     {"brand": "Jupiter", "token": "jupiter", "official": ["jup.ag"], "handles": ["JupiterExchange"], "source": "https://jup.ag"},
     {"brand": "Meteora", "token": "meteora", "official": ["meteora.ag"], "handles": ["MeteoraAG"], "source": "https://www.meteora.ag"},
-    {"brand": "MetaMask", "token": "metamask", "official": ["metamask.io"], "handles": ["MetaMask"], "source": "https://metamask.io"},
+    {"brand": "MetaMask", "token": "metamask", "official": ["metamask.io", "metamask.com"], "handles": ["MetaMask"], "source": "https://metamask.io"},
     {"brand": "Uniswap", "token": "uniswap", "official": ["uniswap.org"], "handles": ["Uniswap"], "source": "https://uniswap.org"},
     {"brand": "Binance", "token": "binance", "official": ["binance.com"], "handles": ["binance"], "source": "https://www.binance.com"},
     {"brand": "BingX", "token": "bingx", "official": ["bingx.com"], "handles": ["BingXOfficial"], "source": "https://bingx.com"},

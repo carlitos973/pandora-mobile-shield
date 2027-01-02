@@ -320,7 +320,7 @@ private fun scanBitmap(
     val main = Handler(Looper.getMainLooper())
     PandoraLog.i("PandoraScan", "bitmap size=${bitmap.width}x${bitmap.height} config=${bitmap.config} uri=$uri")
     val raw = QrDecoder.decodeBitmap(bitmap)
-    PandoraLog.i("PandoraScan", "barcode raw=${raw.orEmpty().take(200)}")
+    PandoraLog.i("PandoraScan", "barcode length=${raw.orEmpty().length}")
     val qr = raw?.let { ScanCapture.fromQr(it) }
     if (qr != null) {
         PandoraLog.i("PandoraScan", "candidates found qr=$qr")
@@ -341,7 +341,7 @@ private fun ocrBitmap(
         val (raw, lines) = TesseractOcr.recognize(context, bitmap)
         PandoraLog.i(
             "PandoraScan",
-            "raw recognized text length=${raw.length} first200=${ScanCapture.scanPreview(raw)} lines=${lines.size}",
+            "raw recognized text length=${raw.length} lines=${lines.size}",
         )
         val values = ScanCapture.fromRecordedOcr(raw, lines)
         PandoraLog.i("PandoraScan", "candidates found=${values.joinToString(",")}")

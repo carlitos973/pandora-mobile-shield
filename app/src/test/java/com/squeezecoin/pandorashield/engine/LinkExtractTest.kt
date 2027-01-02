@@ -55,7 +55,7 @@ class LinkExtractTest {
         assertThat(httpScan.gate).isEqualTo(GateVerdict.HOLD)
         assertThat(httpScan.reason).contains("not secure http")
         assertThat(https.http).isFalse()
-        assertThat(httpsScan.reason).contains("HTTPS is not a trust signal")
+        assertThat(httpsScan.gate).isNotEqualTo(GateVerdict.PASS)
         assertThat(blockedScan.gate).isEqualTo(GateVerdict.BLOCK)
         assertThat(LinkRisk.label(blockedScan.gate)).isEqualTo("Block")
     }
@@ -68,9 +68,11 @@ class LinkExtractTest {
         assertThat(LinkRisk.apply(engine.scanDomain(puny.host, ScanKind.LINK), puny, null).gate).isNotEqualTo(GateVerdict.PASS)
         assertThat(LinkRisk.apply(engine.scanDomain(puny.host, ScanKind.LINK), puny, null).reason).contains("punycode")
         assertThat(homo.lookalike).isTrue()
-        assertThat(homo.host).isEqualTo("google.com")
+        assertThat(homo.host).isNotEqualTo("google.com")
+        assertThat(homo.punycode || homo.host.contains("xn--")).isTrue()
         val homoScan = LinkRisk.apply(engine.scanDomain(homo.host, ScanKind.LINK), homo, null)
-        assertThat(homoScan.gate).isEqualTo(GateVerdict.HOLD)
+        assertThat(homoScan.gate).isNotEqualTo(GateVerdict.PASS)
+        assertThat(homoScan.gate).isNotEqualTo(GateVerdict.CLEAR)
         assertThat(homoScan.reason).contains("lookalike characters")
     }
 

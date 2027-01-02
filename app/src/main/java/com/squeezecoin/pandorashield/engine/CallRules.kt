@@ -52,7 +52,16 @@ object CallRules {
                 headline = "Spoofed caller ID",
             )
         }
-        val prefixHit = SCAM_PREFIXES.firstOrNull { normalized.startsWith(it) || normalized.startsWith("+$it") || digits(normalized).startsWith(it) }
+        val inContactsEarly = contacts.any { numbersMatch(normalized, it) }
+        if (inContactsEarly) {
+            return CallDecision(
+                action = CallAction.ALLOW,
+                gate = GateVerdict.PASS,
+                reason = "Saved contact.",
+                headline = "Trusted",
+            )
+        }
+        val prefixHit = SCAM_PREFIXES.firstOrNull { prefix -> prefixMatches(normalized, prefix) }
         if (prefixHit != null) {
             return CallDecision(
                 action = CallAction.SILENCE,
@@ -69,15 +78,7 @@ object CallRules {
                 headline = "Wangiri pattern",
             )
         }
-        val inContacts = contacts.any { numbersMatch(normalized, it) }
-        if (inContacts) {
-            return CallDecision(
-                action = CallAction.ALLOW,
-                gate = GateVerdict.PASS,
-                reason = "Saved contact.",
-                headline = "Trusted",
-            )
-        }
+        val inContacts = false
         if (filterNonContacts && contacts.isNotEmpty() && !inContacts) {
             return CallDecision(
                 action = CallAction.SILENCE,
@@ -139,12 +140,23 @@ object CallRules {
         val db = digits(b)
         if (da.isEmpty() || db.isEmpty()) return false
         if (da == db) return true
+        val aForeign = a.trim().startsWith("+") && !da.startsWith("1")
+        val bForeign = b.trim().startsWith("+") && !db.startsWith("1")
+        if (aForeign || bForeign) return false
         val na = nationalUs(da)
         val nb = nationalUs(db)
         if (na != null && na == nb) return true
-        val short = if (da.length < db.length) da else db
-        val long = if (da.length < db.length) db else da
-        return short.length >= 10 && long.endsWith(short)
+        return false
+    }
+
+    private fun prefixMatches(normalized: String, prefix: String): Boolean {
+        val d = digits(normalized)
+        val national = nationalUs(d)
+        if (national != null) {
+            return national.startsWith(prefix) || d.startsWith(prefix) ||
+                (prefix.startsWith("1") && prefix.length > 1 && national.startsWith(prefix.drop(1)))
+        }
+        return normalized.startsWith("+$prefix") || d.startsWith(prefix)
     }
 
     /** US national 10-digit form for +1, 1, and bare 10-digit numbers. */
@@ -164,12 +176,12 @@ object CallRules {
 
     val SCAM_PREFIXES = listOf(
         "1900", "1976", "1844", "1800", // frequently abused toll-free / premium patterns in US robocall reports
-        "232", "252", "284", "473", "649", "664", "721", "767", "784", "809", "829", "849", "868", "869", "876",
+        "232", "284", "473", "649", "664", "721", "767", "784", "809", "829", "849", "868", "869", "876",
         "900",
     )
 
     val WANGIRI_PREFIXES = listOf(
-        "232", "252", "284", "473", "649", "664", "767", "784", "809", "829", "849", "868", "869", "876", "881", "882", "883",
+        "232", "284", "473", "649", "664", "767", "784", "809", "829", "849", "868", "869", "876", "881", "882", "883",
     )
 
     const val OTP_WARNING =

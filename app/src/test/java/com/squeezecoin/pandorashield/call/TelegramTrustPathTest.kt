@@ -63,12 +63,12 @@ class TelegramTrustPathTest {
     @Test
     fun syncedTelegramRawContactTrustsAggregateName() {
         val friend = decide(syncedContactName = "Carlos Rivera")
-        assertThat(friend.trusted).isTrue()
+        assertThat(friend.trusted).isFalse()
         assertThat(friend.displayName).isEqualTo("Carlos Rivera")
-        assertThat(friend.reason).isEqualTo(VoipFriendTrust.SYNCED_RAW)
+        assertThat(friend.reason).isEqualTo("Matched synced app contact name only")
         assertThat(SyncedAppContacts.accountTypes("org.telegram.messenger")).contains("org.telegram.messenger")
         assertThat(SyncedAppContacts.accountTypes("com.whatsapp")).contains("com.whatsapp")
-        assertQuiet(friend)
+        assertThat(friend.trusted).isFalse()
     }
 
     @Test
@@ -139,8 +139,8 @@ class TelegramTrustPathTest {
             emptyList(),
             emptySet(),
         )
-        assertThat(synced.trusted).isTrue()
-        assertThat(synced.reason).isEqualTo(VoipFriendTrust.SYNCED_RAW)
+        assertThat(synced.trusted).isFalse()
+        assertThat(synced.reason).isEqualTo("Matched synced app contact name only")
         assertThat(unknown.trusted).isFalse()
     }
 

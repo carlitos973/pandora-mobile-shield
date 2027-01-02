@@ -31,6 +31,9 @@ class MainActivity : ComponentActivity() {
     private var openReceiptId by mutableStateOf<String?>(null)
 
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val phonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) com.squeezecoin.pandorashield.call.CallStateWatcher.start(this)
+    }
     private val contactsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             com.squeezecoin.pandorashield.call.ContactNameCache.refresh(this)
@@ -66,6 +69,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         pendingScan?.let { vm.scan(it, ScanKind.SHARE) }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            phonePermission.launch(Manifest.permission.READ_PHONE_STATE)
+        } else {
+            com.squeezecoin.pandorashield.call.CallStateWatcher.start(this)
+        }
     }
 
     override fun onResume() {

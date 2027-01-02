@@ -25,7 +25,7 @@ class SiteVerdictBatchTest {
         }
         assertThat(reports).hasSize(76)
         assertThat(lookup.checkCount.get()).isEqualTo(10)
-        assertThat(engine.networkCalls).isEqualTo(10)
+        assertThat(engine.networkCalls).isEqualTo(76)
         reports.zip(urls).forEach { (report, url) ->
             val host = Extractor.coalesceHost(url)
             assertThat(report.label).isEqualTo(expectedLabel(host))
@@ -90,6 +90,7 @@ class SiteVerdictBatchTest {
     private fun expectedLabel(host: String): SiteLabel = when (host) {
         "oginstagram.com" -> SiteLabel.SUSPICIOUS
         "disboard.org", "bk.com", "cdn.discordapp.com", "un.org" -> SiteLabel.NO_RED_FLAGS
+        "discord.gg" -> SiteLabel.SUSPICIOUS
         else -> SiteLabel.LEGIT
     }
 }

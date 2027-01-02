@@ -97,7 +97,12 @@ class LpLockChecker(
         val largest = rpc.largestAccounts(lpMint, supply.rawAmount)
         val top = largest.topWalletPct
         return if (largest.ok && top != null && top >= 95.0) {
-            LpStatus("locked", true, "Solana RPC", "$dex one LP holder owns ${"%.1f".format(top)}%.")
+            val locker = topHolderIsLocker(largest.addresses.firstOrNull())
+            if (locker) {
+                LpStatus("locked", true, "Solana RPC", "$dex LP is held by a known locker program.")
+            } else {
+                LpStatus("unlocked", true, "Solana RPC", "One wallet holds ${"%.1f".format(top)}% and can withdraw it.")
+            }
         } else if (largest.ok) {
             LpStatus(
                 "unlocked",
@@ -110,6 +115,14 @@ class LpLockChecker(
         }
     }
 
+    private suspend fun topHolderIsLocker(tokenAccount: String?): Boolean {
+        if (tokenAccount.isNullOrBlank()) return false
+        val tokenOwner = rpc.accountData(tokenAccount)?.first ?: return false
+        val wallet = rpc.parsedTokenOwner(tokenAccount) ?: return false
+        val program = rpc.accountData(wallet)?.first ?: return false
+        return program in LOCKER_PROGRAMS || tokenOwner in LOCKER_PROGRAMS
+    }
+
     private suspend fun incineratorBalance(lpMint: String): Double? {
         val ata = SolanaPda.associatedToken(SolanaPda.INCINERATOR, lpMint) ?: return null
         val balances = rpc.tokenBalances(listOf(ata))
@@ -117,6 +130,12 @@ class LpLockChecker(
     }
 
     companion object {
+        val LOCKER_PROGRAMS = setOf(
+            "strmRqUCoQUgGUan5YhzUZa6KqdzwX5L6FpUxfmKg5m",
+            "LocpQgucEQHbqNABEYvBvwoxCPsSbG91A1QaQhQQqjn",
+            "FLLockdQKBRmX6QBMSiDUeFZN8kh6HkxH8oZ8hH6pump",
+        )
+
         /** Line 93 branch: incinerator share of LP supply, or null when nothing was burned. */
         fun incineratorPercent(uiAmount: Double, burned: Double?): Double? {
             if (burned == null || burned <= 0.0) return null

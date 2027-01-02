@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
 object RetryDedupe {
     private val pending = ConcurrentHashMap.newKeySet<String>()
 
-    fun hostKey(url: String): String = Extractor.verdictKey(url).ifBlank { url }
+    fun hostKey(url: String): String = Extractor.coalesceHost(url).ifBlank { url }
 
     fun tryStart(url: String): Boolean = pending.add(hostKey(url))
 

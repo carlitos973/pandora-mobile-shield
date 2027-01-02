@@ -55,6 +55,9 @@ object ScanCapture {
 
     fun fromSolanaUri(raw: String): String? {
         val body = raw.trim().removePrefix("solana:").removePrefix("SOLANA:")
+        if (body.startsWith("https://", true) || body.startsWith("http://", true)) {
+            return java.net.URLDecoder.decode(body, Charsets.UTF_8)
+        }
         val recipient = body.substringBefore('?').substringBefore('/').trim()
         val query = body.substringAfter('?', missingDelimiterValue = "")
         val mint = query.split('&').firstNotNullOfOrNull { part ->

@@ -1,6 +1,10 @@
 # Pandora Mobile Shield release keep rules.
 -keep class com.squeezecoin.pandorashield.data.** { *; }
--keep class com.squeezecoin.pandorashield.engine.** { *; }
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
 
 # Room
 -keep class * extends androidx.room.RoomDatabase
@@ -11,11 +15,8 @@
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn org.conscrypt.**
--keep class okhttp3.** { *; }
--keep interface okhttp3.** { *; }
 
 # ZXing
--keep class com.google.zxing.** { *; }
 
 # Tesseract JNI
 -keep class com.googlecode.tesseract.android.** { *; }

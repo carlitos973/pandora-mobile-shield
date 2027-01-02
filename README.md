@@ -12,7 +12,7 @@ Four shield layers, all on-device by default:
 
 1. **Web & drainer blocker** — a local `VpnService` DNS filter. There is no remote VPN server. Only DNS queries sent to the VPN resolver enter the tunnel; other traffic stays on the normal path. Known scam, phishing, and wallet-drainer domains are answered with NXDOMAIN or `0.0.0.0` / `::`. The bundled blocklist is cached in Room. Your allow-list always wins. IPv4 and IPv6 DNS are handled; allowed queries are forwarded to public resolvers through a protected socket. Start and stop from the dashboard toggle; a persistent notification stays up while the shield is running.
 
-2. **Link & CA scanner** — a `NotificationListenerService` watches Messages/SMS, Telegram, X, SimpleX, WhatsApp, and Signal. It extracts URLs, Solana addresses, and wallet addresses, runs Pandora checks, and posts a heads-up PASS/HOLD/BLOCK warning **before** you tap. The app does **not** request `READ_SMS`.
+2. **Link & CA scanner** — a `NotificationListenerService` watches Messages/SMS, Telegram, X, SimpleX, WhatsApp, and Signal. It extracts URLs and Solana contract addresses from the notification text, runs Pandora checks, and posts a heads-up HOLD/BLOCK warning **before** you tap. The app does **not** request `READ_SMS`.
 
 3. **Scam call screen** — `CallScreeningService` via `RoleManager.ROLE_CALL_SCREENING`. The stock dialer stays in place. Rules: your block/allow lists, known scam prefixes and Wangiri patterns, optional non-contacts filter, and STIR/SHAKEN verification on API 30+ (skipped below API 30). After a flagged call Pandora warns that no real company asks you to type a login code or SSN into a call they made.
 
@@ -82,7 +82,8 @@ The app contacts these hosts only for the feature named:
 - Threat lists: `raw.githubusercontent.com` (MetaMask, ScamSniffer, OpenPhish, and SEAL `domain.txt`), `openphish.com` (redirects to the GitHub feed), and `data.phishtank.com` (redirects to `cdn.phishtank.com`). URLhaus is not loaded: its public download URLs currently return HTTP 410.
 - X posts: `api.fxtwitter.com`, with `api.vxtwitter.com` as fallback, plus `pbs.twimg.com` when a post image is read for OCR.
 - Token checks: `api.geckoterminal.com`, `api.dexscreener.com`, `lite-api.jup.ag`, `api.jup.ag`, `api.rugcheck.xyz`, and Solana RPC hosts `api.mainnet-beta.solana.com`, `api.mainnet.solana.com`, `solana-rpc.publicnode.com`, `rpc.ankr.com`, `solana.drpc.org`, `solana-mainnet.gateway.tatum.io`, `rpc.magicblock.app`.
-- Optional, only if you turn them on and enter a key: `safebrowsing.googleapis.com`, `pro-api.coingecko.com`, and the Pandora MCP URL you type in Settings.
+- Optional, only if you turn Safe Browsing on and paste a key in Settings: `safebrowsing.googleapis.com`. CoinGecko Pro and Pandora MCP have settings switches, and this build has no field to enter those keys, so those hosts are not contacted.
+- A contract-address check also fetches the token metadata URI and logo URL published on chain. Those hosts are chosen by the token creator, not by Pandora.
 - Bug reports open the phone's email app addressed to `gitlawbmercenary@proton.me`. The app does not upload the report by itself.
 
 ### Startup
@@ -91,7 +92,7 @@ On launch, `PandoraApp` starts background work that refreshes the scam-domain fe
 
 ## Paid and keyed services
 
-Local checks always run. Free GeckoTerminal vitals can be used for CA cards and are on by default; they need no API key. CoinGecko Pro and the Pandora MCP engine are **paid**. They stay behind a settings switch, default **off**, and are mocked in unit tests. Keys entered on the device are never committed. Do not put secrets in this repository.
+Local checks always run. Free GeckoTerminal vitals can be used for CA cards and are on by default; they need no API key. CoinGecko Pro and the Pandora MCP engine stay behind settings switches, default **off**. This build does not show a field for those keys, so the switches do not contact a paid host. A Safe Browsing key entered on the device is stored with Android Keystore wrapping and is never committed. Do not put secrets in this repository.
 
 Development and tests do not call paid APIs or spend Pandora scan quota.
 
