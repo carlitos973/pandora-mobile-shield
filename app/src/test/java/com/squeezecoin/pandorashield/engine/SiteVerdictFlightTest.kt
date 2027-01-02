@@ -48,7 +48,8 @@ class SiteVerdictFlightTest {
         assertThat(engine.cached("retry.example")).isNull()
         lookup.healthy = true
         val second = engine.verify("https://retry.example")
-        assertThat(second.label).isEqualTo(SiteLabel.LEGIT)
+        assertThat(second.label).isEqualTo(SiteLabel.NO_RED_FLAGS)
+        assertThat(second.why).contains("No red flags found")
         assertThat(engine.inflightCount()).isEqualTo(0)
     }
 
