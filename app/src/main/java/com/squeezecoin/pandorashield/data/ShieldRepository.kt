@@ -199,8 +199,20 @@ class ShieldRepository(private val context: Context) {
     fun verifySiteLater(url: String, onDone: suspend (com.squeezecoin.pandorashield.engine.SiteReport) -> Unit) {
         verifyQueue.submit(url) { report ->
             onDone(report)
-            if (needsRetry(report)) {
-                retryScope.launch { retryUnverified(url, onDone) }
+            if (needsRetry(report)) scheduleRetry(url, onDone)
+        }
+    }
+
+    private fun scheduleRetry(
+        url: String,
+        onDone: suspend (com.squeezecoin.pandorashield.engine.SiteReport) -> Unit,
+    ) {
+        if (!com.squeezecoin.pandorashield.engine.RetryDedupe.tryStart(url)) return
+        retryScope.launch {
+            try {
+                retryUnverified(url, onDone)
+            } finally {
+                com.squeezecoin.pandorashield.engine.RetryDedupe.finish(url)
             }
         }
     }
@@ -208,15 +220,18 @@ class ShieldRepository(private val context: Context) {
     private fun needsRetry(report: com.squeezecoin.pandorashield.engine.SiteReport): Boolean =
         report.label == com.squeezecoin.pandorashield.engine.SiteLabel.NOT_VERIFIED ||
             report.why.contains("feeds loading") ||
-            report.why.contains("retry queued")
+            report.why.contains("retry queued") ||
+            report.why.contains("list timeout") ||
+            report.why.contains("feeds still loading")
 
     private suspend fun retryUnverified(
         url: String,
         onDone: suspend (com.squeezecoin.pandorashield.engine.SiteReport) -> Unit,
     ) {
         val host = com.squeezecoin.pandorashield.engine.Extractor.coalesceHost(url).ifBlank { url }
-        listOf(30_000L, 120_000L, 600_000L).forEachIndexed { index, wait ->
-            kotlinx.coroutines.delay(wait + (0..1500).random())
+        listOf(0L, 30_000L, 120_000L, 600_000L).forEachIndexed { index, wait ->
+            if (wait > 0L) kotlinx.coroutines.delay(wait + (0..1500).random())
+            else liveLookup.awaitFeedsReady()
             com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "retry host=$host attempt=${index + 1}")
             if (!liveLookup.feedsNonEmpty()) liveLookup.awaitFeedsReady(5_000)
             siteEngine.dropLoadingCache()
@@ -498,12 +513,15 @@ class ShieldRepository(private val context: Context) {
                         val link = com.squeezecoin.pandorashield.engine.LinkReceiptRepair.foundLink(url)
                         val sender = HomeStats.linkSender(row)
                         val report = verifySite(url)
+                        val host = com.squeezecoin.pandorashield.engine.Extractor.coalesceHost(url).ifBlank { url }
+                        com.squeezecoin.pandorashield.engine.PandoraLog.i(
+                            "PandoraLink",
+                            "rejudge host=$host result=${report.headline()}",
+                        )
                         replaceLinkScan(row.receiptId, siteScanResult(report, link, sender), row.packageName.orEmpty())
                         if (needsRetry(report)) {
-                            retryScope.launch {
-                                retryUnverified(url) { next ->
-                                    replaceLinkScan(row.receiptId, siteScanResult(next, link, sender), row.packageName.orEmpty())
-                                }
+                            scheduleRetry(url) { next ->
+                                replaceLinkScan(row.receiptId, siteScanResult(next, link, sender), row.packageName.orEmpty())
                             }
                         }
                     }

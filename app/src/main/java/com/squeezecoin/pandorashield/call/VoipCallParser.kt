@@ -135,6 +135,9 @@ object VoipCallParser {
         if (isStrictMessagingApp(facts.packageName) && !isStrictMessagingCall(facts)) {
             return VoipParseDecision(null, "instagram or messenger dm")
         }
+        if (facts.packageName == "com.discord" && !isRealDiscordCall(facts)) {
+            return VoipParseDecision(null, "discord message")
+        }
         val known = appName(facts.packageName)
         val callStyle = facts.callStyle || isCallStyleTemplate(facts.template)
         val ongoing = facts.ongoing || (facts.flags and FLAG_ONGOING_EVENT) != 0
@@ -243,6 +246,16 @@ object VoipCallParser {
             callStyle ||
             facts.channelId.orEmpty().contains("call", ignoreCase = true) ||
             isDiscordRing(facts)
+    }
+
+    fun isRealDiscordCall(facts: VoipNotificationFacts): Boolean {
+        if (facts.category.equals("call", true)) return true
+        if (facts.callStyle || isCallStyleTemplate(facts.template)) return true
+        if (facts.tag.orEmpty().startsWith("CALL_RING")) return true
+        if (facts.groupKey.orEmpty().contains("GROUP_CALL_RING")) return true
+        if (facts.hasAnswerIntent || facts.hasDeclineIntent || facts.hasHangUpIntent) return true
+        val text = ownCallText(facts)
+        return looksIncoming(text) || looksMissed(text)
     }
 
     fun isDiscordRing(facts: VoipNotificationFacts): Boolean {

@@ -135,9 +135,19 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     fun feedReadyLine(elapsedMs: Long): String =
         "feeds ready blocked=${listHosts.size} whitelist=${whitelist.size} ms=$elapsedMs"
 
+    override suspend fun awaitFeedReady() {
+        awaitFeedsReady(LIST_WAIT_MS)
+    }
+
     override suspend fun lists(host: String): ListAnswer = withContext(Dispatchers.IO) {
+        if (!listsReady) {
+            val ready = awaitFeedsReady(LIST_WAIT_MS)
+            if (!ready) {
+                return@withContext ListAnswer(null, false, FEEDS_STILL_LOADING)
+            }
+        }
         feedMutex.withLock { loadCachedFeedsLocked() }
-        if (!listsReady) return@withContext ListAnswer(null, false, if (feedsLoading) "feeds loading" else "list unavailable")
+        if (!listsReady) return@withContext ListAnswer(null, false, FEEDS_STILL_LOADING)
         if (whitelist.any { host == it || host.endsWith(".$it") }) {
             return@withContext ListAnswer(null, true, "MetaMask whitelist")
         }
@@ -452,6 +462,8 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
 
         const val COMPACT_BLOCKED = "blocked.hosts"
         const val COMPACT_ALLOWED = "whitelist.hosts"
+        const val LIST_WAIT_MS = 4_000L
+        const val FEEDS_STILL_LOADING = "feeds still loading, retry scheduled"
 
         fun parseMetaMaskFile(file: java.io.File): FeedHosts {
             val blocked = mutableSetOf<String>()

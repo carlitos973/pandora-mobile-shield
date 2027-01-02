@@ -73,6 +73,7 @@ interface SiteLookup {
     suspend fun safeBrowsing(url: String, apiKey: String?): SafeBrowsingAnswer
     suspend fun refreshFeeds() {}
     fun feedsReady(): Boolean = true
+    suspend fun awaitFeedReady() {}
 }
 
 /**
@@ -170,6 +171,7 @@ class SiteVerdictEngine(
     private suspend fun judge(startUrl: String, startHost: String): SiteReport = coroutineScope {
         networkCalls += 1
         val copycat = lookalikeBrand(startUrl, startHost)
+        lookup.awaitFeedReady()
         val partial = PartialChecks()
         try {
             withTimeout(verdictTimeoutMs) {
@@ -187,7 +189,7 @@ class SiteVerdictEngine(
                         timed("TLS", startHost, tlsTimeoutMs) { lookup.tls(startHost) }.also { partial.tls = it }
                     }
                     val listDeferred = async {
-                        timed("lists", startHost, 3_000) { lookup.lists(startHost) }.also { partial.lists = it }
+                        timed("lists", startHost, 5_000) { lookup.lists(startHost) }.also { partial.lists = it }
                     }
                     redirectDeferred.await()
                     dnsDeferred.await()
@@ -209,7 +211,7 @@ class SiteVerdictEngine(
         val dns = partial.dns ?: DnsAnswer(false, false, "DNS timeout", failed = true)
         val rdap = partial.rdap ?: RdapAnswer(null, null, true, "RDAP timeout")
         val tls = partial.tls ?: TlsAnswer(null, null, true, "TLS timeout")
-        val lists = partial.lists ?: ListAnswer(null, false, if (lookup.feedsReady()) "list timeout" else "feeds loading")
+        val lists = partial.lists ?: ListAnswer(null, false, if (lookup.feedsReady()) "list timeout" else "feeds still loading, retry scheduled")
         val safe = partial.safe ?: SafeBrowsingAnswer(false, "Safe Browsing timeout")
         val lookalikeOf = copycat ?: lookalikeBrand(finalUrl, host) ?: lookalikeBrand(startUrl, startHost)
         val shortener = isShortenerLink(startUrl)

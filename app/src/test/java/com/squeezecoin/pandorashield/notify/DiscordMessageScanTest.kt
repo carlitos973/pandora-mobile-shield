@@ -28,6 +28,39 @@ class DiscordMessageScanTest {
     }
 
     @Test
+    fun discordGeneralSentAnImageIsAMessageNotAMissedCall() {
+        val decision = VoipCallParser.decide(
+            VoipNotificationFacts(
+                packageName = "com.discord",
+                channelId = "messages",
+                category = "msg",
+                title = "#general",
+                text = "Sent an image",
+                messagingTexts = listOf("Sent an image"),
+            ),
+        )
+        assertThat(decision.notice).isNull()
+        assertThat(decision.reason).isEqualTo("discord message")
+        assertThat(NotificationScanText.isDiscordMessage("com.discord", "msg", callNotice = false)).isTrue()
+        val scanned = NotificationScanText.collect(title = "#general", text = "Sent an image")
+        assertThat(scanned).contains("Sent an image")
+        val call = VoipCallParser.decide(
+            VoipNotificationFacts(
+                packageName = "com.discord",
+                channelId = "social",
+                category = "call",
+                title = "SqueezeCoin",
+                text = "SqueezeCoin is calling you!",
+                tag = "CALL_RING_dm",
+                hasAnswerIntent = true,
+                hasDeclineIntent = true,
+            ),
+        )
+        assertThat(call.notice).isNotNull()
+        assertThat(call.notice!!.caller).isEqualTo("SqueezeCoin")
+    }
+
+    @Test
     fun discordFriendCallIsQuietAndNonFriendStillAlerts() {
         val friend = VoipFriendTrust.decide("com.discord", "Discord", "SqueezeCoin", null, null, true, emptyList(), emptySet())
         val stranger = VoipFriendTrust.decide("com.discord", "Discord", "Stranger", null, null, false, emptyList(), emptySet())

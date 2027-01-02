@@ -1,6 +1,7 @@
 package com.squeezecoin.pandorashield.engine
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
@@ -52,6 +53,81 @@ class FeedRecheckTest {
         assertThat(logs.any { it.contains("retry host=youtube.com attempt=1") }).isTrue()
         assertThat(logs.any { it.contains("outcome=") && it.contains("retry host=youtube.com") }).isTrue()
     }
+
+    @Test
+    fun listsWaitForFeedReadyInsteadOfTimingOut() = runBlocking<Unit> {
+        val lookup = DelayedReadyLookup()
+        val engine = SiteVerdictEngine(lookup, verdictTimeoutMs = 8_000)
+        val started = System.currentTimeMillis()
+        val report = engine.verify("https://instagram.com/reel/wait")
+        assertThat(System.currentTimeMillis() - started).isGreaterThan(200)
+        assertThat(lookup.feedsReady()).isTrue()
+        assertThat(report.why).doesNotContain("feeds loading")
+        assertThat(report.why).doesNotContain("list timeout")
+        assertThat(report.label).isNotEqualTo(SiteLabel.NOT_VERIFIED)
+    }
+
+    @Test
+    fun slowOrUnreachableFeedDoesNotBlockANewScan() = runBlocking<Unit> {
+        val engine = SiteVerdictEngine(SlowThenReadyLookup(), verdictTimeoutMs = 8_000)
+        val slowJob = async { engine.verify("https://slow-feed.example/login") }
+        kotlinx.coroutines.delay(50)
+        val started = System.currentTimeMillis()
+        val fresh = engine.verify("https://squeezecoinhq.com")
+        assertThat(System.currentTimeMillis() - started).isLessThan(1_500)
+        assertThat(fresh.label).isEqualTo(SiteLabel.LEGIT)
+        val blocked = slowJob.await()
+        assertThat(blocked.why).contains("feeds still loading, retry scheduled")
+        assertThat(blocked.label).isEqualTo(SiteLabel.NOT_VERIFIED)
+    }
+
+    @Test
+    fun retryDedupeAllowsOnlyOnePendingRetryPerHost() {
+        RetryDedupe.clear()
+        assertThat(RetryDedupe.tryStart("https://instagram.com/reel/a")).isTrue()
+        assertThat(RetryDedupe.tryStart("https://www.instagram.com/reel/b")).isFalse()
+        assertThat(RetryDedupe.isPending("https://instagram.com/p/c")).isTrue()
+        RetryDedupe.finish("https://instagram.com/reel/a")
+        assertThat(RetryDedupe.tryStart("https://instagram.com/reel/d")).isTrue()
+        RetryDedupe.clear()
+    }
+}
+
+private class SlowThenReadyLookup : SiteLookup {
+    override fun feedsReady(): Boolean = true
+    override suspend fun awaitFeedReady() {}
+    override suspend fun dns(host: String) = DnsAnswer(true, false, "resolved")
+    override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
+    override suspend fun rdap(host: String) = RdapAnswer(800, "R", false, "old")
+    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert")
+    override suspend fun lists(host: String): ListAnswer {
+        if (host.contains("slow-feed")) {
+            kotlinx.coroutines.delay(LiveSiteLookup.LIST_WAIT_MS)
+            return ListAnswer(null, false, LiveSiteLookup.FEEDS_STILL_LOADING)
+        }
+        return ListAnswer(null, true, "no list hit")
+    }
+    override suspend fun safeBrowsing(url: String, apiKey: String?) =
+        SafeBrowsingAnswer(false, "Safe Browsing not configured", skipped = true)
+}
+
+private class DelayedReadyLookup : SiteLookup {
+    private val readyAt = System.currentTimeMillis() + 400
+    override fun feedsReady(): Boolean = System.currentTimeMillis() >= readyAt
+    override suspend fun awaitFeedReady() {
+        val wait = readyAt - System.currentTimeMillis()
+        if (wait > 0) kotlinx.coroutines.delay(wait)
+    }
+    override suspend fun dns(host: String) = DnsAnswer(true, false, "resolved")
+    override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
+    override suspend fun rdap(host: String) = RdapAnswer(800, "R", false, "old")
+    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert")
+    override suspend fun lists(host: String): ListAnswer {
+        awaitFeedReady()
+        return ListAnswer(null, true, "no list hit")
+    }
+    override suspend fun safeBrowsing(url: String, apiKey: String?) =
+        SafeBrowsingAnswer(false, "Safe Browsing not configured", skipped = true)
 }
 
 private class FlippingFeedLookup : SiteLookup {
