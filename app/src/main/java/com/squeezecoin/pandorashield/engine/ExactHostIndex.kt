@@ -13,6 +13,8 @@ class ExactHostIndex private constructor(
     private val offsets: LongArray,
     val size: Int,
 ) {
+    private val lock = Any()
+    private val raf = RandomAccessFile(file, "r")
     fun listed(host: String): String? {
         var current = host.lowercase().trim('.')
         while (current.isNotEmpty()) {
@@ -40,7 +42,7 @@ class ExactHostIndex private constructor(
         }
         val startLine = (low - 1).coerceAtLeast(0)
         val from = offsets[startLine]
-        RandomAccessFile(file, "r").use { raf ->
+        synchronized(lock) {
             raf.seek(from)
             var seen = 0
             while (seen <= STRIDE) {
@@ -54,11 +56,9 @@ class ExactHostIndex private constructor(
         return false
     }
 
-    private fun lineAt(offset: Long): String {
-        RandomAccessFile(file, "r").use { raf ->
-            raf.seek(offset)
-            return raf.readLine()?.trim()?.lowercase().orEmpty()
-        }
+    private fun lineAt(offset: Long): String = synchronized(lock) {
+        raf.seek(offset)
+        raf.readLine()?.trim()?.lowercase().orEmpty()
     }
 
     companion object {

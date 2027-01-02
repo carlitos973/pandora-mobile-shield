@@ -200,7 +200,7 @@ class SiteVerdictEngine(
                     listDeferred.await()
                     val finalUrl = partial.redirects?.finalUrl?.ifBlank { startUrl } ?: startUrl
                     val host = Extractor.coalesceHost(finalUrl).ifBlank { startHost }
-                    if (host != startHost) {
+                    if (host != startHost && Extractor.isRedirectorHost(startHost)) {
                         partial.dns = timed("DNS", host, dnsTimeoutMs) { lookup.dns(host) }.also { partial.dns = it }
                         partial.rdap = timed("RDAP", host, rdapTimeoutMs) { lookup.rdap(host) }.also { partial.rdap = it }
                         partial.tls = timed("TLS", host, tlsTimeoutMs) { lookup.tls(host) }.also { partial.tls = it }
