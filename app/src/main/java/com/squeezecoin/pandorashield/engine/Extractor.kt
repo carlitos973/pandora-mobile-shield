@@ -190,6 +190,15 @@ object Extractor {
     }
 
     /**
+     * Cache and single-flight key. Redirectors keep the full URL so one short
+     * link cannot reuse another short link's destination. Other hosts stay host-keyed.
+     */
+    fun verdictKey(url: String): String {
+        val host = coalesceHost(url)
+        return if (isRedirectorHost(host)) coalesceUrl(url) else host
+    }
+
+    /**
      * URL key with tracking parameters removed. Host normalization still applies.
      * Distinct hosts, including oginstagram.com vs instagram.com, stay distinct.
      */

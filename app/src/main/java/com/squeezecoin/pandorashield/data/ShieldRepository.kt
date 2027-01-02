@@ -177,6 +177,15 @@ class ShieldRepository(private val context: Context) {
     private val retryScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + Dispatchers.IO,
     )
+    private val retryScheduler = com.squeezecoin.pandorashield.engine.LinkRetryScheduler(
+        scope = retryScope,
+        verify = { url -> verifySite(url) },
+        needsRetry = { report -> needsRetry(report) },
+        beforeAttempt = {
+            if (!liveLookup.feedsNonEmpty()) liveLookup.awaitFeedsReady(5_000)
+            siteEngine.dropLoadingCache()
+        },
+    )
 
     init {
         lookupScope.launch {
@@ -207,14 +216,7 @@ class ShieldRepository(private val context: Context) {
         url: String,
         onDone: suspend (com.squeezecoin.pandorashield.engine.SiteReport) -> Unit,
     ) {
-        if (!com.squeezecoin.pandorashield.engine.RetryDedupe.tryStart(url)) return
-        retryScope.launch {
-            try {
-                retryUnverified(url, onDone)
-            } finally {
-                com.squeezecoin.pandorashield.engine.RetryDedupe.finish(url)
-            }
-        }
+        retryScheduler.schedule(url, onDone)
     }
 
     private fun needsRetry(report: com.squeezecoin.pandorashield.engine.SiteReport): Boolean =
@@ -222,37 +224,8 @@ class ShieldRepository(private val context: Context) {
             report.why.contains("feeds loading") ||
             report.why.contains("retry queued") ||
             report.why.contains("list timeout") ||
-            report.why.contains("feeds still loading")
-
-    private suspend fun retryUnverified(
-        url: String,
-        onDone: suspend (com.squeezecoin.pandorashield.engine.SiteReport) -> Unit,
-    ) {
-        val host = com.squeezecoin.pandorashield.engine.Extractor.coalesceHost(url).ifBlank { url }
-        listOf(0L, 30_000L, 120_000L, 600_000L).forEachIndexed { index, wait ->
-            if (wait > 0L) kotlinx.coroutines.delay(wait + (0..1500).random())
-            else liveLookup.awaitFeedsReady()
-            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "retry host=$host attempt=${index + 1}")
-            if (!liveLookup.feedsNonEmpty()) liveLookup.awaitFeedsReady(5_000)
-            siteEngine.dropLoadingCache()
-            val retry = try {
-                verifySite(url)
-            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                throw cancel
-            } catch (_: Throwable) {
-                null
-            } ?: run {
-                com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "retry host=$host attempt=${index + 1} outcome=failed")
-                return@forEachIndexed
-            }
-            onDone(retry)
-            com.squeezecoin.pandorashield.engine.PandoraLog.i(
-                "PandoraLink",
-                "retry host=$host attempt=${index + 1} outcome=${retry.headline()} why=${retry.why}",
-            )
-            if (!needsRetry(retry)) return
-        }
-    }
+            report.why.contains("feeds still loading") ||
+            report.why.contains("destination not resolved")
 
     suspend fun retryUnverifiedNow() = withContext(Dispatchers.IO) {
         if (!liveLookup.feedsNonEmpty()) return@withContext

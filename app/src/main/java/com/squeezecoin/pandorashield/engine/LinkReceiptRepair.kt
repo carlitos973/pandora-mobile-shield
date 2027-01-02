@@ -12,6 +12,7 @@ object LinkReceiptRepair {
         if (!HomeStats.isLinkScan(row)) return false
         if (row.headline == "Not verified yet" || row.gate == "INCOMPLETE") return true
         if (staleDefaultSuspicious(row)) return true
+        if (poisonedRedirector(row)) return true
         return row.reason.contains("Not verified yet") ||
             row.reason.contains("feeds loading") ||
             row.reason.contains("retry queued")
@@ -30,6 +31,18 @@ object LinkReceiptRepair {
             reason.contains("cert failed") ||
             Regex("""registered ([0-9]+) days ago""").find(reason)?.groupValues?.get(1)?.toIntOrNull()?.let { it < 30 } == true
         return !signal && reason.contains("no scam-list hits")
+    }
+
+    fun poisonedRedirector(row: ReceiptEntity): Boolean {
+        if (!HomeStats.isLinkScan(row)) return false
+        val host = Extractor.coalesceHost(row.subject)
+        if (!Extractor.isRedirectorHost(host)) return false
+        val subjectKey = Extractor.coalesceUrl(row.subject)
+        val mentioned = Regex("""https?://[^\s·]+""").findAll(row.reason + " " + row.json).map { it.value.trimEnd('.', ',', ')') }
+        return mentioned.any { link ->
+            val linkHost = Extractor.coalesceHost(link)
+            Extractor.isRedirectorHost(linkHost) && Extractor.coalesceUrl(link) != subjectKey
+        }
     }
 
     fun staleLoadingReason(reason: String): Boolean =

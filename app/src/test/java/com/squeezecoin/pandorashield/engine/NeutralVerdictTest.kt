@@ -71,10 +71,11 @@ class NeutralVerdictTest {
         val openTwitter = unresolved.verify("https://t.co/still-open")
         val openYoutube = unresolved.verify("https://youtu.be/still-open")
         assertThat(openTwitter.label).isEqualTo(openYoutube.label)
-        assertThat(openTwitter.label).isEqualTo(SiteLabel.NO_RED_FLAGS)
+        assertThat(openTwitter.label).isEqualTo(SiteLabel.NOT_VERIFIED)
         assertThat(openTwitter.why).contains("destination not resolved")
         assertThat(openYoutube.why).contains("destination not resolved")
         assertThat(openTwitter.label).isNotEqualTo(SiteLabel.SUSPICIOUS)
+        assertThat(openTwitter.why).doesNotContain("un.org")
 
         val copycatHop = SiteVerdictEngine(
             CleanLookup(finalByHost = mapOf("t.co" to "https://oginstagram.com/login")),

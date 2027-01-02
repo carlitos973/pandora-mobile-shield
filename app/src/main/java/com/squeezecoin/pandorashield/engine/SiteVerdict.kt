@@ -111,22 +111,29 @@ class SiteVerdictEngine(
     }
 
     fun cached(host: String): SiteReport? {
-        val hit = cache[Extractor.coalesceHost(host)] ?: return null
-        if (nowMs() - hit.first >= CACHE_MS) return null
+        val key = if (host.contains("://") || host.contains('/')) Extractor.verdictKey(host) else Extractor.coalesceHost(host)
+        if (Extractor.isRedirectorHost(Extractor.coalesceHost(host)) && !host.contains('/')) return null
+        val hit = cache[key] ?: return null
+        val ttl = if (Extractor.isRedirectorHost(Extractor.coalesceHost(host))) SHORTENER_CACHE_MS else CACHE_MS
+        if (nowMs() - hit.first >= ttl) return null
         return hit.second
     }
 
     suspend fun verify(url: String): SiteReport {
         val host = Extractor.coalesceHost(url)
-        val cached = cache[host]
-        if (cached != null && nowMs() - cached.first < CACHE_MS) {
+        val key = Extractor.verdictKey(url)
+        val ttl = if (Extractor.isRedirectorHost(host)) SHORTENER_CACHE_MS else CACHE_MS
+        val cached = cache[key]
+        if (cached != null && nowMs() - cached.first < ttl) {
+            val sameUrl = !Extractor.isRedirectorHost(host) || Extractor.coalesceUrl(cached.second.url) == Extractor.coalesceUrl(url)
             val stale = lookup.feedsReady() && (
                 cached.second.label == SiteLabel.NOT_VERIFIED ||
                     cached.second.why.contains("feeds loading") ||
-                    cached.second.why.contains("retry queued")
+                    cached.second.why.contains("retry queued") ||
+                    cached.second.why.contains("destination not resolved")
                 )
-            if (!stale) return cached.second.copy(url = url)
-            cache.remove(host)
+            if (sameUrl && !stale) return cached.second.copy(url = url)
+            cache.remove(key)
         }
 
         val copycat = lookalikeBrand(url, host)
@@ -136,7 +143,7 @@ class SiteVerdictEngine(
             return report
         }
 
-        val deferred = inflight.computeIfAbsent(host) {
+        val deferred = inflight.computeIfAbsent(key) {
             flightScope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                 try {
                     val report = slots.withPermit {
@@ -151,12 +158,14 @@ class SiteVerdictEngine(
                             else unverified(url, host, "Not verified yet")
                         }
                     }
-                    if (report.label != SiteLabel.NOT_VERIFIED && !report.why.contains("feeds loading")) {
-                        cache[host] = nowMs() to report
+                    if (report.why.contains("destination not resolved") || report.label == SiteLabel.NOT_VERIFIED) {
+                        cache.remove(key)
+                    } else if (!report.why.contains("feeds loading")) {
+                        cache[key] = nowMs() to report
                     }
                     report
                 } finally {
-                    inflight.remove(host)
+                    inflight.remove(key)
                 }
             }
         }
@@ -214,8 +223,11 @@ class SiteVerdictEngine(
             com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "verdict cap host=$startHost ms=$verdictTimeoutMs")
         }
         val redirects = partial.redirects ?: RedirectAnswer(emptyList(), startUrl, true, "redirect timeout")
-        val finalUrl = redirects.finalUrl.ifBlank { startUrl }
-        val host = Extractor.coalesceHost(finalUrl).ifBlank { startHost }
+        val expansionFailed = Extractor.isRedirectorHost(startHost) && (
+            redirects.failed || Extractor.coalesceHost(redirects.finalUrl.ifBlank { startUrl }) == startHost
+            )
+        val finalUrl = if (expansionFailed) startUrl else redirects.finalUrl.ifBlank { startUrl }
+        val host = if (expansionFailed) startHost else Extractor.coalesceHost(finalUrl).ifBlank { startHost }
         val dns = partial.dns ?: DnsAnswer(false, false, "DNS timeout", failed = true)
         val rdap = partial.rdap ?: RdapAnswer(null, null, true, "RDAP timeout")
         val tls = partial.tls ?: TlsAnswer(null, null, true, "TLS timeout")
@@ -257,14 +269,15 @@ class SiteVerdictEngine(
             lookalikeOf != null || young || badRedirect || dns.nxdomain || tlsAnomaly || punycode -> SiteLabel.SUSPICIOUS
             !lists.checked || networkAllFailed || dnsUnknown || tlsUnknown -> SiteLabel.NOT_VERIFIED
             telegramLogin -> SiteLabel.LEGIT
-            destinationOpen -> SiteLabel.NO_RED_FLAGS
+            destinationOpen || (redirector && redirects.failed) -> SiteLabel.NOT_VERIFIED
             allowlisted && dns.resolved && !tls.failed -> SiteLabel.LEGIT
             dns.resolved && !tls.failed -> SiteLabel.NO_RED_FLAGS
             else -> SiteLabel.NOT_VERIFIED
         }
         val label = if (lookalikeOf != null && judged == SiteLabel.NOT_VERIFIED) SiteLabel.SUSPICIOUS else judged
-        val why = whyLine(label, rdap, lists, dns, tls, lookalikeOf, allowlisted, redirector, destinationOpen, telegramLogin, punycode, badRedirect)
-        SiteReport(startUrl, finalUrl, host, label, checks, redirects.chain.ifEmpty { listOf(startUrl) }, why)
+        val why = whyLine(label, rdap, lists, dns, tls, lookalikeOf, allowlisted, redirector, destinationOpen || expansionFailed, telegramLogin, punycode, badRedirect)
+        val chain = if (expansionFailed) listOf(startUrl) else redirects.chain.ifEmpty { listOf(startUrl) }
+        SiteReport(startUrl, finalUrl, host, label, checks, chain, why)
     }
 
     private fun copycatReport(url: String, host: String, copycat: String, listed: String?): SiteReport {
@@ -388,6 +401,7 @@ class SiteVerdictEngine(
 
     companion object {
         const val CACHE_MS = 24 * 60 * 60 * 1000L
+        const val SHORTENER_CACHE_MS = 15 * 60 * 1000L
 
         fun unverifiedReport(url: String): SiteReport {
             val host = Extractor.coalesceHost(url).ifBlank { url }
