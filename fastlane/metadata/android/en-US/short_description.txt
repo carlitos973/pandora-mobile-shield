@@ -1,0 +1,1 @@
+Phone gate agent: scan links, calls, and wallet addresses, with receipts.

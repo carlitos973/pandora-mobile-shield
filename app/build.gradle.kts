@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -14,7 +16,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = 25
-        versionName = "4o10"
+        versionName = "1.0.0 (4o10)"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         ndk {
@@ -22,8 +24,30 @@ android {
         }
     }
 
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    val keystoreProperties = Properties()
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+    }
+    fun signingValue(envName: String, propertyName: String): String? =
+        System.getenv(envName)?.takeIf { it.isNotBlank() }
+            ?: keystoreProperties.getProperty(propertyName)?.takeIf { value -> value.isNotBlank() }
+
+    signingConfigs {
+        create("release") {
+            val storePath = signingValue("PANDORA_RELEASE_STORE_FILE", "storeFile")
+            if (storePath != null) {
+                storeFile = file(storePath)
+                storePassword = signingValue("PANDORA_RELEASE_STORE_PASSWORD", "storePassword")
+                keyAlias = signingValue("PANDORA_RELEASE_KEY_ALIAS", "keyAlias")
+                keyPassword = signingValue("PANDORA_RELEASE_KEY_PASSWORD", "keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

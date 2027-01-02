@@ -1,0 +1,12 @@
+Pandora Mobile Shield is a gate agent on the phone. It scans notifications and links from apps on the device and keeps a receipt that shows why each result was reached.
+
+What it checks
+- Links from notifications and shares, including short links. A short link is judged on its own destination. A clean site with no red flag is marked No red flags found. Suspicious is used only when a check finds a real signal, such as a copycat domain, a blocklist hit, or a failed certificate.
+- Contract addresses from QR codes, photos, and pasted text.
+- Incoming calls and VoIP call alerts, marked Trusted or Not trusted. Message notifications, including Discord messages, are scanned for links and are not treated as calls.
+- Local DNS blocking for known drainer and scam hosts, using an on-device blocklist.
+
+Receipts and reports
+Each scan stores the checks that ran and the reason for the verdict. You can send a bug report from the app when a result looks wrong.
+
+Pandora reports what the checks found. A No red flags result is not a guarantee that a site or address is safe.

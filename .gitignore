@@ -20,6 +20,7 @@ out/
 **/.kotlin/
 *.keystore
 !debug.keystore
+keystore.properties
 secrets.properties
 .env
 *.log
