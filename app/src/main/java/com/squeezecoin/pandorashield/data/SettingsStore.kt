@@ -114,8 +114,22 @@ class SettingsStore(private val context: Context) {
     suspend fun trustedCallers(): Set<String> =
         currentTrusted(context.dataStore.data.first()[K.trustedCallers])
 
+    val trustedCallerFlow: Flow<Set<String>> = context.dataStore.data.map { currentTrusted(it[K.trustedCallers]) }
+
     suspend fun trustCaller(packageName: String, name: String) {
         val next = trustedCallers() + com.squeezecoin.pandorashield.call.VoipFriendTrust.key(packageName, name)
+        context.dataStore.edit { it[K.trustedCallers] = next.joinToString("\n") }
+    }
+
+    suspend fun addTrustedHandle(raw: String) {
+        val key = raw.trim()
+        if (key.isEmpty() || !key.contains("|")) return
+        val next = trustedCallers() + key
+        context.dataStore.edit { it[K.trustedCallers] = next.joinToString("\n") }
+    }
+
+    suspend fun removeTrustedHandle(key: String) {
+        val next = trustedCallers() - key
         context.dataStore.edit { it[K.trustedCallers] = next.joinToString("\n") }
     }
 

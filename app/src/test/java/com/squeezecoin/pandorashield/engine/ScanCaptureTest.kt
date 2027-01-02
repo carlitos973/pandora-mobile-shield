@@ -47,7 +47,7 @@ class ScanCaptureTest {
     }
 
     @Test
-    fun recordedMlKitTwoLineSqueezeImageExtractsTheCa() {
+    fun recordedTwoLineSqueezeImageExtractsTheCa() {
         val recordedText = "\$SQUEEZE CA:\n$squeeze"
         val recordedLines = listOf("\$SQUEEZE CA:", squeeze)
         val values = ScanCapture.fromRecordedOcr(recordedText, recordedLines)
@@ -71,14 +71,20 @@ class ScanCaptureTest {
     }
 
     @Test
-    fun bundledMlKitTextRecognitionDoesNotNeedAPlayServicesDownload() {
+    fun fossScanStackReplacesMlKit() {
         val gradle = listOf(
             java.io.File("build.gradle.kts"),
             java.io.File("app/build.gradle.kts"),
         ).first { it.exists() }.readText()
-        assertThat(ScanCapture.usesBundledTextRecognition(gradle)).isTrue()
-        assertThat(gradle).contains(ScanCapture.BARCODE_BUNDLED)
-        assertThat(gradle).doesNotContain(ScanCapture.TEXT_RECOGNITION_UNBUNDLED)
+        assertThat(ScanCapture.usesFossScanStack(gradle)).isTrue()
+        assertThat(gradle).doesNotContain("com.google.mlkit")
+        assertThat(java.io.File("src/main/assets/tessdata/eng.traineddata").takeIf { it.exists() }
+            ?: java.io.File("app/src/main/assets/tessdata/eng.traineddata")).isNotNull()
+        val trained = listOf(
+            java.io.File("src/main/assets/tessdata/eng.traineddata"),
+            java.io.File("app/src/main/assets/tessdata/eng.traineddata"),
+        ).first { it.exists() }
+        assertThat(trained.length()).isGreaterThan(1_000_000)
     }
 
     @Test

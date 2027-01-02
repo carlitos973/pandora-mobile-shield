@@ -81,7 +81,7 @@ class BugReportTest {
             logs = emptyList(),
         )
         val plan = BugReportBuilder.sendPlan("wrong verdict", preview, "pandora-bug-report.txt", null, version, code)
-        assertThat(version).contains("4o10")
+        assertThat(version).contains("1.0.1")
         assertThat(preview).contains(version)
         assertThat(preview).contains("($code)")
         assertThat(plan.subject).contains(version.removeSuffix("-debug"))

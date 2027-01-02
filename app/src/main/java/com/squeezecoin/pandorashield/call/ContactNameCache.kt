@@ -51,6 +51,7 @@ object ContactNameCache {
                     ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
                     ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                     ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER,
                 ),
                 null,
                 null,
@@ -59,13 +60,16 @@ object ContactNameCache {
                 val idIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
                 val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val numberIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                val normalizedIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER)
                 while (cursor.moveToNext()) {
                     if (idIdx < 0 || nameIdx < 0) continue
                     val id = cursor.getLong(idIdx)
                     val name = cursor.getString(nameIdx).orEmpty()
                     val number = if (numberIdx >= 0) cursor.getString(numberIdx).orEmpty() else ""
+                    val normalized = if (normalizedIdx >= 0) cursor.getString(normalizedIdx).orEmpty() else ""
                     val row = grouped.getOrPut(id) { name to mutableListOf() }
                     if (number.isNotBlank()) row.second += number
+                    if (normalized.isNotBlank() && normalized != number) row.second += normalized
                 }
             }
         } catch (_: SecurityException) {

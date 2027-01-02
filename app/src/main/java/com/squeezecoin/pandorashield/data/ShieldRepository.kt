@@ -407,6 +407,8 @@ class ShieldRepository(private val context: Context) {
         sourceKind: String = "PSTN_CALL",
         dedupeKey: String? = null,
         packageName: String? = null,
+        createdAt: Long = System.currentTimeMillis(),
+        sessionId: Long? = null,
     ): ReceiptEntity? {
         if (com.squeezecoin.pandorashield.call.CallStatusFilter.isStatusCallRow(result.subject, result.reason, result.headline)) {
             return null
@@ -421,9 +423,10 @@ class ShieldRepository(private val context: Context) {
         }
         if (!dedupeKey.isNullOrBlank()) {
             val same = db.receipts().byDedupe(dedupeKey)
-            if (same != null) return same
+            // A reused alert id from an earlier process must not reuse that older call's row or timestamp.
+            if (same != null && System.currentTimeMillis() - same.createdAt <= 120_000L) return same
         }
-        if (sourceKind != "VOIP_CALL") {
+        if (sourceKind != "PSTN_CALL" && sourceKind != "VOIP_CALL") {
             val duplicate = com.squeezecoin.pandorashield.call.CallDedupe.isDuplicate(
                 result.subject,
                 sourceKind,
@@ -435,7 +438,15 @@ class ShieldRepository(private val context: Context) {
             if (duplicate != null) return duplicate
         }
         val eng = localEngine()
-        val stored = store(result, eng, sourceKind, dedupeKey, packageName)
+        val stored = store(
+            result,
+            eng,
+            sourceKind,
+            dedupeKey,
+            packageName,
+            createdAt = createdAt,
+            sessionId = sessionId,
+        )
         increment("calls_screened")
         return stored
     }
@@ -554,9 +565,13 @@ class ShieldRepository(private val context: Context) {
         dedupeKey: String? = null,
         packageName: String? = null,
         inputSource: String? = null,
+        createdAt: Long = System.currentTimeMillis(),
+        sessionId: Long? = null,
     ): ReceiptEntity {
         val (json, hash) = eng.receiptFor(result)
         json.put("source_kind", sourceKind)
+        if (sessionId != null) json.put("session_id", sessionId)
+        json.put("ring_started_at", createdAt)
         json.put("flagged", result.gate.name == "HOLD" || result.gate.name == "BLOCK")
         if (!inputSource.isNullOrBlank()) com.squeezecoin.pandorashield.engine.ReceiptInputSource.stamp(json, inputSource)
         if (!packageName.isNullOrBlank()) json.put("package_name", packageName)
@@ -571,6 +586,7 @@ class ShieldRepository(private val context: Context) {
             reason = result.reason,
             headline = result.headline,
             json = json.toString(),
+            createdAt = createdAt,
             sourceKind = sourceKind,
             flagged = result.gate.name == "HOLD" || result.gate.name == "BLOCK",
             dedupeKey = dedupeKey,

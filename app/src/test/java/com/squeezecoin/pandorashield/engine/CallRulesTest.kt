@@ -138,6 +138,27 @@ class CallRulesTest {
     }
 
     @Test
+    fun savedContactMatchesE164AndNationalNumbers() {
+        assertThat(CallRules.numbersMatch("+17542369166", "(754) 236-9166")).isTrue()
+        assertThat(CallRules.numbersMatch("7542369166", "+1 754-236-9166")).isTrue()
+        assertThat(CallRules.numbersMatch("17542369166", "7542369166")).isTrue()
+        assertThat(CallRules.numbersMatch("+17542369166", "7542369999")).isFalse()
+        val contact = com.squeezecoin.pandorashield.call.ContactNameRecord(
+            contactId = 7,
+            displayName = "Carlos Rivera",
+            numbers = listOf("(754) 236-9166"),
+        )
+        val match = com.squeezecoin.pandorashield.call.ContactResolver.resolve(
+            caller = "+17542369166",
+            number = "+17542369166",
+            contacts = listOf(contact),
+        )
+        assertThat(match.matched).isTrue()
+        assertThat(match.displayName).isEqualTo("Carlos Rivera")
+        assertThat(match.byNumber).isTrue()
+    }
+
+    @Test
     fun otpWarningMentionsLoginCode() {
         assertThat(CallRules.OTP_WARNING).contains("login code")
         assertThat(CallRules.OTP_WARNING).contains("SSN")

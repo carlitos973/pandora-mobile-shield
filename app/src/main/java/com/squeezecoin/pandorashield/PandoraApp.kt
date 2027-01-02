@@ -27,6 +27,7 @@ class PandoraApp : Application() {
         createChannels()
         com.squeezecoin.pandorashield.call.ContactNameCache.start(this)
         com.squeezecoin.pandorashield.call.VoipRingMonitor.start(this)
+        com.squeezecoin.pandorashield.call.CallStateWatcher.start(this)
         appScope.launch {
             try {
                 repo.refreshScamFeeds()

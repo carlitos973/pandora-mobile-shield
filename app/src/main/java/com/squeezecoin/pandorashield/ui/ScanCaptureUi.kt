@@ -49,15 +49,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.Text
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.squeezecoin.pandorashield.engine.PandoraLog
+import com.squeezecoin.pandorashield.engine.QrDecoder
 import com.squeezecoin.pandorashield.engine.ScanCapture
+import com.squeezecoin.pandorashield.engine.TesseractOcr
+import android.os.Handler
+import android.os.Looper
 import com.squeezecoin.pandorashield.ui.theme.Cream
 import com.squeezecoin.pandorashield.ui.theme.Lemon
 import com.squeezecoin.pandorashield.ui.theme.Mute
@@ -233,13 +230,8 @@ private fun ScanQrPreview(onDecoded: (String) -> Unit, onClose: () -> Unit) {
                     val analysis = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
-                    val scanner = BarcodeScanning.getClient(
-                        BarcodeScannerOptions.Builder()
-                            .setBarcodeFormats(Barcode.FORMAT_QR_CODE, Barcode.FORMAT_AZTEC, Barcode.FORMAT_DATA_MATRIX)
-                            .build(),
-                    )
                     analysis.setAnalyzer(executor) { image ->
-                        decodeBarcode(scanner, image, onDecoded) { scanError = ScanCapture.OCR_FAILED }
+                        decodeBarcode(image, onDecoded) { scanError = ScanCapture.OCR_FAILED }
                     }
                     provider.unbindAll()
                     provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
@@ -254,23 +246,30 @@ private fun ScanQrPreview(onDecoded: (String) -> Unit, onClose: () -> Unit) {
 }
 
 private fun decodeBarcode(
-    scanner: com.google.mlkit.vision.barcode.BarcodeScanner,
     image: ImageProxy,
     onDecoded: (String) -> Unit,
     onFailure: () -> Unit,
 ) {
-    val media = image.image
-    if (media == null) {
-        image.close()
-        return
-    }
-    val input = InputImage.fromMediaImage(media, image.imageInfo.rotationDegrees)
-    scanner.process(input)
-        .addOnSuccessListener { codes ->
-            codes.firstOrNull()?.rawValue?.takeIf { it.isNotBlank() }?.let(onDecoded)
+    try {
+        val plane = image.planes.firstOrNull() ?: return
+        val buffer = plane.buffer
+        val bytes = ByteArray(buffer.remaining())
+        buffer.get(bytes)
+        val raw = QrDecoder.decodeYPlane(
+            bytes,
+            plane.rowStride,
+            image.width,
+            image.height,
+            image.imageInfo.rotationDegrees,
+        )
+        if (!raw.isNullOrBlank()) {
+            Handler(Looper.getMainLooper()).post { onDecoded(raw) }
         }
-        .addOnFailureListener { onFailure() }
-        .addOnCompleteListener { image.close() }
+    } catch (_: Exception) {
+        Handler(Looper.getMainLooper()).post(onFailure)
+    } finally {
+        image.close()
+    }
 }
 
 private fun ocrUri(
@@ -295,7 +294,15 @@ private fun ocrUri(
         onMessage(ScanCapture.OCR_FAILED)
         return
     }
-    scanBitmap(softwareBitmap(bitmap), uri.toString(), onHit, onMessage)
+    val software = softwareBitmap(bitmap)
+    Thread {
+        try {
+            scanBitmap(software, uri.toString(), context.applicationContext, onHit, onMessage)
+        } finally {
+            if (software !== bitmap && !software.isRecycled) software.recycle()
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+    }.start()
 }
 
 private fun softwareBitmap(bitmap: Bitmap): Bitmap {
@@ -306,64 +313,45 @@ private fun softwareBitmap(bitmap: Bitmap): Bitmap {
 private fun scanBitmap(
     bitmap: Bitmap,
     uri: String,
+    context: android.content.Context,
     onHit: (ScanHit) -> Unit,
     onMessage: (String) -> Unit,
 ) {
+    val main = Handler(Looper.getMainLooper())
     PandoraLog.i("PandoraScan", "bitmap size=${bitmap.width}x${bitmap.height} config=${bitmap.config} uri=$uri")
-    val image = InputImage.fromBitmap(bitmap, 0)
-    val scanner = BarcodeScanning.getClient(
-        BarcodeScannerOptions.Builder()
-            .setBarcodeFormats(Barcode.FORMAT_QR_CODE, Barcode.FORMAT_AZTEC, Barcode.FORMAT_DATA_MATRIX)
-            .build(),
-    )
-    scanner.process(image)
-        .addOnSuccessListener { codes ->
-            val raw = codes.firstOrNull()?.rawValue?.takeIf { it.isNotBlank() }
-            PandoraLog.i("PandoraScan", "barcode count=${codes.size} raw=${raw.orEmpty().take(200)}")
-            val qr = raw?.let { ScanCapture.fromQr(it) }
-            if (qr != null) {
-                PandoraLog.i("PandoraScan", "candidates found qr=$qr")
-                onHit(ScanHit("qr", listOf(qr), qr))
-            } else {
-                ocrBitmap(image, onHit, onMessage)
-            }
-        }
-        .addOnFailureListener { error ->
-            PandoraLog.i("PandoraScan", "barcode failed ${error.javaClass.simpleName}: ${error.message}")
-            ocrBitmap(image, onHit, onMessage)
-        }
+    val raw = QrDecoder.decodeBitmap(bitmap)
+    PandoraLog.i("PandoraScan", "barcode raw=${raw.orEmpty().take(200)}")
+    val qr = raw?.let { ScanCapture.fromQr(it) }
+    if (qr != null) {
+        PandoraLog.i("PandoraScan", "candidates found qr=$qr")
+        main.post { onHit(ScanHit("qr", listOf(qr), qr)) }
+        return
+    }
+    ocrBitmap(context, bitmap, onHit, onMessage)
 }
 
-private fun ocrBitmap(image: InputImage, onHit: (ScanHit) -> Unit, onMessage: (String) -> Unit) {
-    TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        .process(image)
-        .addOnSuccessListener { text ->
-            val lines = recordedLines(text)
-            val raw = text.text.orEmpty()
-            PandoraLog.i(
-                "PandoraScan",
-                "raw recognized text length=${raw.length} first200=${ScanCapture.scanPreview(raw)} lines=${lines.size}",
-            )
-            val values = ScanCapture.fromRecordedOcr(raw, lines)
-            PandoraLog.i("PandoraScan", "candidates found=${values.joinToString(",")}")
-            val message = ScanCapture.ocrMessage(values, failed = false)
+private fun ocrBitmap(
+    context: android.content.Context,
+    bitmap: Bitmap,
+    onHit: (ScanHit) -> Unit,
+    onMessage: (String) -> Unit,
+) {
+    val main = Handler(Looper.getMainLooper())
+    try {
+        val (raw, lines) = TesseractOcr.recognize(context, bitmap)
+        PandoraLog.i(
+            "PandoraScan",
+            "raw recognized text length=${raw.length} first200=${ScanCapture.scanPreview(raw)} lines=${lines.size}",
+        )
+        val values = ScanCapture.fromRecordedOcr(raw, lines)
+        PandoraLog.i("PandoraScan", "candidates found=${values.joinToString(",")}")
+        val message = ScanCapture.ocrMessage(values, failed = false)
+        main.post {
             if (message != null) onMessage(message)
             else onHit(ScanHit("ocr", values, values.first()))
         }
-        .addOnFailureListener { error ->
-            PandoraLog.i("PandoraScan", "ocr exception ${error.javaClass.simpleName}: ${error.message}")
-            onMessage(ScanCapture.ocrMessage(emptyList(), failed = true) ?: ScanCapture.OCR_FAILED)
-        }
-}
-
-private fun recordedLines(text: Text): List<String> {
-    val lines = mutableListOf<String>()
-    text.textBlocks.forEach { block ->
-        block.lines.forEach { line ->
-            line.text.takeIf { it.isNotBlank() }?.let { lines += it }
-        }
-        if (block.lines.isEmpty() && block.text.isNotBlank()) lines += block.text
+    } catch (error: Exception) {
+        PandoraLog.i("PandoraScan", "ocr exception ${error.javaClass.simpleName}: ${error.message}")
+        main.post { onMessage(ScanCapture.ocrMessage(emptyList(), failed = true) ?: ScanCapture.OCR_FAILED) }
     }
-    if (lines.isEmpty() && text.text.isNotBlank()) lines += text.text.lines()
-    return lines
 }

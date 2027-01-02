@@ -139,9 +139,19 @@ object CallRules {
         val db = digits(b)
         if (da.isEmpty() || db.isEmpty()) return false
         if (da == db) return true
+        val na = nationalUs(da)
+        val nb = nationalUs(db)
+        if (na != null && na == nb) return true
         val short = if (da.length < db.length) da else db
         val long = if (da.length < db.length) db else da
         return short.length >= 10 && long.endsWith(short)
+    }
+
+    /** US national 10-digit form for +1, 1, and bare 10-digit numbers. */
+    fun nationalUs(digits: String): String? = when {
+        digits.length == 10 -> digits
+        digits.length == 11 && digits.startsWith("1") -> digits.substring(1)
+        else -> null
     }
 
     fun looksLikeWangiri(number: String): Boolean {

@@ -18,6 +18,9 @@ object VoipFriendTrust {
     const val TRUSTED_LIST = "Trusted caller"
     const val WHATSAPP_NAME = "Saved WhatsApp contact name"
     const val PERSON_URI = "Matched contact by Person URI"
+    const val PHONE_LOOKUP = "Matched contact by PhoneLookup"
+    const val SYNCED_RAW = "Matched synced app contact"
+    const val KNOWN_DM = "Known DM partner"
 
     fun decide(
         packageName: String,
@@ -29,10 +32,27 @@ object VoipFriendTrust {
         contacts: List<ContactNameRecord>,
         trustedCallers: Set<String>,
         notificationText: String? = null,
+        phoneLookupName: String? = null,
+        syncedContactName: String? = null,
+        knownDmPartner: Boolean = false,
     ): FriendDecision {
         val name = caller.ifBlank { VoipCallParser.UNKNOWN_CALLER }
         if (packageName == "com.discord" && isDm && !VoipCallParser.weakCaller(name, app)) {
             return FriendDecision(true, name, DISCORD_DM, true)
+        }
+        if (KnownDmPartners.isChatApp(packageName)) {
+            return chatAppDecision(
+                packageName = packageName,
+                app = app,
+                name = name,
+                number = number,
+                personUri = personUri,
+                contacts = contacts,
+                trustedCallers = trustedCallers,
+                phoneLookupName = phoneLookupName,
+                syncedContactName = syncedContactName,
+                knownDmPartner = knownDmPartner,
+            )
         }
         val uriPhone = phoneFromUri(personUri)
         val numberHit = ContactResolver.matchNumber(number ?: uriPhone ?: name.takeIf { CallRules.looksLikePhone(it) }, contacts)
@@ -68,7 +88,43 @@ object VoipFriendTrust {
         reason.contains(DISCORD_DM) || reason.contains("Discord friend") -> "DISCORD FRIEND"
         reason.contains(TRUSTED_LIST) -> "TRUSTED LIST"
         reason.contains("Matched by display name") || reason.contains(WHATSAPP_NAME) -> "NAME MATCH"
+        reason.contains(KNOWN_DM) -> "KNOWN DM"
+        reason.contains(SYNCED_RAW) || reason.contains(PHONE_LOOKUP) -> "IN CONTACTS"
         else -> "IN CONTACTS"
+    }
+
+    private fun chatAppDecision(
+        packageName: String,
+        app: String,
+        name: String,
+        number: String?,
+        personUri: String?,
+        contacts: List<ContactNameRecord>,
+        trustedCallers: Set<String>,
+        phoneLookupName: String?,
+        syncedContactName: String?,
+        knownDmPartner: Boolean,
+    ): FriendDecision {
+        val lookup = phoneLookupName?.trim().orEmpty()
+        if (lookup.isNotEmpty()) {
+            return FriendDecision(true, lookup, PHONE_LOOKUP, true)
+        }
+        val uriPhone = phoneFromUri(personUri)
+        val numberHit = ContactResolver.matchNumber(number ?: uriPhone, contacts)
+        if (numberHit != null) {
+            return FriendDecision(true, numberHit, PERSON_URI, true)
+        }
+        val synced = syncedContactName?.trim().orEmpty()
+        if (synced.isNotEmpty()) {
+            return FriendDecision(true, synced, SYNCED_RAW, true)
+        }
+        if (knownDmPartner && !VoipCallParser.weakCaller(name, app)) {
+            return FriendDecision(true, name, KNOWN_DM, true)
+        }
+        if (isTrusted(packageName, name, trustedCallers)) {
+            return FriendDecision(true, name, TRUSTED_LIST, true)
+        }
+        return FriendDecision(false, name, ContactResolver.NONE, false)
     }
 
     fun friendBody(app: String, name: String): String = "$app friend · $name"

@@ -42,6 +42,40 @@ class LinkScannerService : NotificationListenerService() {
         }
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        val pkg = sbn.packageName ?: return
+        val category = sbn.notification.category
+        val dialerCall = VoipCallParser.isSystemDialer(pkg) &&
+            (category.equals(Notification.CATEGORY_CALL, true) || sbn.notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        if (dialerCall) {
+            com.squeezecoin.pandorashield.call.CallAlertOverlay.dismiss()
+        }
+        if (!VoipCallParser.isKnownPackage(pkg)) return
+        val key = sbn.key ?: sbn.id.toString()
+        val pendingMissed = com.squeezecoin.pandorashield.call.ActiveVoipRings.onRemoved(pkg, key)
+        com.squeezecoin.pandorashield.call.ActiveVoipRings.forgetRemoved(pkg, key)
+        val session = VoipRingSession.current(pkg)
+        if (session != null && (session.key == key || session.key == sbn.id.toString() || category.equals("call", true))) {
+            PandoraApp.instance.appScope.launch(com.squeezecoin.pandorashield.call.VoipCallSerial.dispatcher) {
+                VoipCallHandler.endRing(
+                    this@LinkScannerService,
+                    pkg,
+                    session.key,
+                    com.squeezecoin.pandorashield.call.VoipRingLifecycle.REMOVED,
+                )
+                if (pendingMissed != null) {
+                    VoipCallHandler.handle(this@LinkScannerService, "missed|$pkg|$key", pendingMissed)
+                }
+            }
+        } else if (pendingMissed != null) {
+            PandoraApp.instance.appScope.launch(com.squeezecoin.pandorashield.call.VoipCallSerial.dispatcher) {
+                VoipCallHandler.handle(this@LinkScannerService, "missed|$pkg|$key", pendingMissed)
+            }
+        } else {
+            com.squeezecoin.pandorashield.call.CallAlertOverlay.dismiss()
+        }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val pkg = sbn.packageName ?: return
         val tag = sbn.tag
@@ -88,7 +122,7 @@ class LinkScannerService : NotificationListenerService() {
         val textHash = NotificationDedupe.textHash(title, text)
         val dedupe = NotificationDedupe.key(pkg, sbn.tag, sbn.id, textHash)
         val bindDedupe = NotificationDedupe.bindKey(sbn.key ?: "${pkg}|${sbn.id}", sbn.postTime)
-        val template = extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
+        val template = NotificationExtras.text(NotificationExtras.raw(extras, Notification.EXTRA_TEMPLATE)).orEmpty()
         val callStyle = VoipCallParser.isCallStyleTemplate(template)
         val callPerson = callPersonName(extras)
         val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
@@ -119,18 +153,30 @@ class LinkScannerService : NotificationListenerService() {
             hasAnswerIntent = extras?.containsKey("android.answerIntent") == true,
             hasDeclineIntent = extras?.containsKey("android.declineIntent") == true,
             callType = extraText(extras, "android.callType"),
-            isDm = extras?.getBoolean("isDM") == true || extraText(extras, "isDM").equals("true", true),
+            isDm = NotificationExtras.raw(extras, "isDM") == true || extraText(extras, "isDM").equals("true", true),
             personUri = personUri(extras),
             username = extras?.getString("username"),
             jid = extras?.getString("jid") ?: extras?.getString("caller_jid") ?: extras?.getString("user_id"),
             hasHangUpIntent = extras?.containsKey("android.hangUpIntent") == true,
-            showChronometer = extras?.getBoolean("android.showChronometer") == true,
+            showChronometer = NotificationExtras.raw(extras, "android.showChronometer") == true,
         )
         if (VoipCallParser.isKnownPackage(pkg) && factsCall(facts).not()) {
             val conversation = extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
                 ?: messagingSenders(extras).firstOrNull()
                 ?: title
             VoipConversationCache.remember(pkg, conversation)
+            val messaging = extras?.getCharSequence(Notification.EXTRA_TEMPLATE)?.toString().orEmpty().contains("MessagingStyle")
+            if (messaging) {
+                com.squeezecoin.pandorashield.call.KnownDmPartners.remember(
+                    this,
+                    pkg,
+                    conversation,
+                    extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString(),
+                    messagingSenders(extras).firstOrNull(),
+                    if (Build.VERSION.SDK_INT >= 29) sbn.notification.shortcutId else null,
+                    personUri(extras),
+                )
+            }
         }
         val decision = VoipCallParser.decide(facts)
         val voip = decision.notice
@@ -150,12 +196,57 @@ class LinkScannerService : NotificationListenerService() {
             if (VoipCallParser.isSystemDialer(pkg) && voip == null) {
                 // Dialer call UI is handled by call screening; still scan its text below.
             }
+            if (VoipCallParser.isSystemDialer(pkg)) {
+                val answered = facts.showChronometer ||
+                    (facts.ongoing && !facts.hasAnswerIntent && !facts.hasDeclineIntent)
+                if (answered) com.squeezecoin.pandorashield.call.CallAlertOverlay.dismiss()
+            }
             if (voip != null && ListenerBindGate.storeCallRow(silent)) {
                 val callKey = sbn.key ?: sbn.id.toString()
-                VoipCallHandler.handle(this@LinkScannerService, callKey, voip)
-                val stillRinging = facts.hasAnswerIntent || facts.hasDeclineIntent
-                if (facts.showChronometer || (facts.hasHangUpIntent && !stillRinging)) {
-                    VoipCallHandler.endRing(this@LinkScannerService, pkg, callKey)
+                val shape = com.squeezecoin.pandorashield.call.VoipRingLifecycle.Shape(
+                    callStyle = facts.callStyle,
+                    fullScreen = facts.hasFullScreenIntent,
+                    flags = facts.flags,
+                    title = facts.title,
+                    text = facts.text,
+                    hasAnswerIntent = facts.hasAnswerIntent,
+                    hasDeclineIntent = facts.hasDeclineIntent,
+                    showChronometer = facts.showChronometer,
+                    category = facts.category,
+                )
+                val rings = com.squeezecoin.pandorashield.call.ActiveVoipRings
+                val lifecycle = com.squeezecoin.pandorashield.call.VoipRingLifecycle
+                if (rings.alreadyEnded(pkg, callKey) && lifecycle.isRinging(shape)) {
+                    com.squeezecoin.pandorashield.engine.PandoraLog.i(
+                        "PandoraVoip",
+                        "ignore stale ring pkg=$pkg key=$callKey after ring already ended",
+                    )
+                } else {
+                    val sameRingUpdate = rings.isRinging(pkg) && VoipRingSession.current(pkg)?.key == callKey
+                    val endReason = if (sameRingUpdate) lifecycle.updateEndReason(rings.previousShape(pkg), shape) else null
+                    if (endReason != null) {
+                        if (endReason == lifecycle.ANSWERED) rings.noteAnswered(pkg)
+                        val pending = rings.end(pkg, endReason)
+                        VoipCallHandler.endRing(this@LinkScannerService, pkg, callKey, endReason)
+                        val missedNotice = pending ?: voip.takeIf { it.missed && endReason != lifecycle.ANSWERED }
+                        if (missedNotice != null) {
+                            VoipCallHandler.handle(this@LinkScannerService, "missed|$pkg|$callKey", missedNotice.copy(missed = true))
+                        }
+                    } else {
+                        val ringingNow = !voip.missed && lifecycle.isRinging(shape)
+                        if (ringingNow) {
+                            rings.noteRinging(pkg, callKey, voip.caller, shape)
+                            VoipRingMonitor.armCap(this@LinkScannerService, pkg, callKey)
+                        }
+                        if (voip.missed && rings.holdMissedIfRinging(pkg, voip)) {
+                            com.squeezecoin.pandorashield.engine.PandoraLog.i(
+                                "PandoraVoip",
+                                "hold missed pkg=$pkg caller=${voip.caller} while ring notification active",
+                            )
+                        } else {
+                            VoipCallHandler.handle(this@LinkScannerService, callKey, voip)
+                        }
+                    }
                 }
             } else if (voip != null && silent) {
                 com.squeezecoin.pandorashield.engine.PandoraLog.i(
@@ -214,18 +305,6 @@ class LinkScannerService : NotificationListenerService() {
                 AlertPoster.postVoipWarning(this@LinkScannerService, voip.app, voip.caller.ifBlank { VoipCallParser.UNKNOWN_CALLER }, null)
             }
           }
-        }
-    }
-
-    override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        val pkg = sbn.packageName ?: return
-        if (!VoipCallParser.isKnownPackage(pkg)) return
-        val session = VoipRingSession.current(pkg) ?: return
-        val key = sbn.key ?: sbn.id.toString()
-        if (session.key == key || session.key == sbn.id.toString() || sbn.notification.category.equals("call", true)) {
-            PandoraApp.instance.appScope.launch(com.squeezecoin.pandorashield.call.VoipCallSerial.dispatcher) {
-                VoipCallHandler.endRing(this@LinkScannerService, pkg, session.key)
-            }
         }
     }
 
@@ -300,10 +379,10 @@ class LinkScannerService : NotificationListenerService() {
             person?.name?.toString()?.takeIf { it.isNotBlank() }
                 ?: person?.uri?.removePrefix("tel:")?.takeIf { it.isNotBlank() }
                 ?: extras.getCharSequence("android.callPerson")?.toString()
-                ?: extras.getString("username")
+                ?: NotificationExtras.text(NotificationExtras.raw(extras, "username"))
         } catch (error: Exception) {
             com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraVoip", "callPerson read failed ${error.javaClass.simpleName}")
-            extras.getString("username")
+            NotificationExtras.text(NotificationExtras.raw(extras, "username"))
         }
     }
 
@@ -341,9 +420,7 @@ class LinkScannerService : NotificationListenerService() {
 
     private fun extraText(extras: android.os.Bundle?, key: String): String? {
         if (extras == null || !extras.containsKey(key)) return null
-        extras.getString(key)?.let { return it }
-        extras.getCharSequence(key)?.toString()?.let { return it }
-        return extras.getBoolean(key).toString()
+        return NotificationExtras.text(NotificationExtras.raw(extras, key))
     }
 
     /**

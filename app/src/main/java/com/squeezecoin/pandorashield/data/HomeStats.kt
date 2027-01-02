@@ -209,6 +209,9 @@ object HomeStats {
         reason.contains("Contact name match") ||
             reason.contains("Matched by display name") ||
             reason.contains("Saved WhatsApp contact") -> "Contact name match"
+        reason.contains("Known DM partner") -> "Known DM partner"
+        reason.contains("Matched synced app contact") -> "Synced app contact"
+        reason.contains("PhoneLookup") -> "Contact number match"
         reason.contains("Contact number match") ||
             reason.contains(com.squeezecoin.pandorashield.call.ContactResolver.BY_NUMBER) ||
             reason.contains("Matched by number") ||

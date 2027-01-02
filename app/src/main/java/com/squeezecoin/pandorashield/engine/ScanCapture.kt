@@ -68,7 +68,7 @@ object ScanCapture {
     fun fromOcr(text: String): List<String> = fromRecordedOcr(text, text.lines())
 
     /**
-     * Recorded ML Kit output: full text plus each block/line. A CA split across
+     * Recorded OCR output: full text plus each line. A CA split across
      * lines is recovered by joining lines and stripping whitespace only.
      * Base58 has no 0/O/I/l, so characters are never substituted.
      */
@@ -93,13 +93,14 @@ object ScanCapture {
 
     fun scanPreview(text: String): String = text.take(200)
 
-    const val TEXT_RECOGNITION_BUNDLED = "com.google.mlkit:text-recognition"
-    const val TEXT_RECOGNITION_UNBUNDLED = "com.google.android.gms:play-services-mlkit-text-recognition"
-    const val BARCODE_BUNDLED = "com.google.mlkit:barcode-scanning"
+    const val ZXING_CORE = "com.google.zxing:core"
+    const val TESSERACT = "cz.adaptech.tesseract4android:tesseract4android"
 
-    fun usesBundledTextRecognition(gradleText: String): Boolean =
-        gradleText.contains(TEXT_RECOGNITION_BUNDLED) &&
-            !gradleText.contains(TEXT_RECOGNITION_UNBUNDLED)
+    fun usesFossScanStack(gradleText: String): Boolean =
+        gradleText.contains(ZXING_CORE) &&
+            gradleText.contains(TESSERACT) &&
+            !gradleText.contains("mlkit") &&
+            !gradleText.contains("play-services")
 
     private val WHITESPACE = Regex("\\s+")
 

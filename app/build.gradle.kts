@@ -15,8 +15,8 @@ android {
         applicationId = "com.squeezecoin.pandorashield"
         minSdk = 29
         targetSdk = 36
-        versionCode = 25
-        versionName = "1.0.0 (4o10)"
+        versionCode = 26
+        versionName = "1.0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         ndk {
@@ -48,7 +48,8 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -90,6 +91,7 @@ android {
     sourceSets {
         getByName("test").assets.srcDir("$projectDir/schemas")
         getByName("debug").assets.srcDir("$projectDir/schemas")
+        maybeCreate("testRelease").assets.srcDir("$projectDir/schemas")
     }
 }
 
@@ -123,8 +125,8 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
-    implementation("com.google.mlkit:barcode-scanning:17.3.0")
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
@@ -138,4 +140,15 @@ dependencies {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// Release unit tests read merged release assets. Keep Room schemas out of the APK
+// and copy them into that asset folder only for the unit-test task.
+tasks.register<Copy>("copyReleaseUnitTestSchemas") {
+    dependsOn("mergeReleaseAssets")
+    from("$projectDir/schemas")
+    into(layout.buildDirectory.dir("intermediates/assets/release/mergeReleaseAssets"))
+}
+tasks.matching { it.name == "testReleaseUnitTest" || it.name == "packageReleaseUnitTestForUnitTest" }.configureEach {
+    dependsOn("copyReleaseUnitTestSchemas")
 }

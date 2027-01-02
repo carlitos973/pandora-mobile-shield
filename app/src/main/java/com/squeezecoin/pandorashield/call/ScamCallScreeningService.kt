@@ -6,17 +6,14 @@ import android.telecom.CallScreeningService
 import com.squeezecoin.pandorashield.PandoraApp
 import com.squeezecoin.pandorashield.engine.CallAction
 import com.squeezecoin.pandorashield.engine.CallRules
-import com.squeezecoin.pandorashield.engine.Flag
 import com.squeezecoin.pandorashield.engine.GateVerdict
-import com.squeezecoin.pandorashield.engine.ScanKind
-import com.squeezecoin.pandorashield.engine.ScanResult
-import com.squeezecoin.pandorashield.engine.VerdictMapper
 import com.squeezecoin.pandorashield.notify.AlertPoster
 import kotlinx.coroutines.launch
 
 class ScamCallScreeningService : CallScreeningService() {
     override fun onScreenCall(callDetails: Call.Details) {
-        val number = callDetails.handle?.schemeSpecificPart
+        CallStateWatcher.start(this)
+        val number = CellularScreening.numberFromHandle(callDetails.handle?.schemeSpecificPart)
         val verification = if (Build.VERSION.SDK_INT >= 30) {
             callDetails.callerNumberVerificationStatus
         } else {
@@ -30,7 +27,7 @@ class ScamCallScreeningService : CallScreeningService() {
             )
         } else {
             ContactNameCache.ensureLoaded(this@ScamCallScreeningService)
-            if (ContactNameCache.snapshot().isEmpty()) ContactNameCache.refresh(this@ScamCallScreeningService)
+            ContactNameCache.refresh(this@ScamCallScreeningService)
             val contacts = ContactNameCache.snapshot().flatMap { it.numbers }.ifEmpty { loadContacts().map { it.second } }
             CallRules.decide(
                 number = number,
@@ -64,39 +61,93 @@ class ScamCallScreeningService : CallScreeningService() {
         respondToCall(callDetails, response.build())
 
         ContactNameCache.ensureLoaded(this)
-        val contactMatch = ContactResolver.resolve(number, number, ContactNameCache.snapshot())
-        val contactName = contactMatch.displayName
-            ?: loadContacts().firstOrNull { CallRules.numbersMatch(number ?: "", it.second) }?.first
-        val matchReason = if (contactName != null) "Contact number match" else "No contact match"
-        val gate = if (decision.gate != GateVerdict.BLOCK && contactName != null) GateVerdict.PASS else decision.gate
-        val result = ScanResult(
-            kind = ScanKind.CALL,
-            subject = contactName ?: number ?: "unknown",
-            gate = gate,
-            headline = if (gate == GateVerdict.PASS) "Trusted" else decision.headline,
-            pandoraVerdict = VerdictMapper.pandoraFromGate(gate),
-            reason = "$matchReason. ${decision.reason}",
-            nextStep = VerdictMapper.nextStep(gate, ScanKind.CALL),
-            flags = listOf(Flag(if (gate == GateVerdict.BLOCK) "red" else if (gate == GateVerdict.HOLD) "amber" else "ok", "call", decision.reason, "local")),
+        ContactNameCache.refresh(this)
+        val contacts = ContactNameCache.snapshot().ifEmpty {
+            loadContacts().mapIndexed { index, row ->
+                ContactNameRecord(index.toLong() + 1, row.first.orEmpty(), listOfNotNull(row.second))
+            }
+        }
+        val judgement = CellularScreening.judge(
+            number = number,
+            contacts = contacts,
+            decisionGate = decision.gate,
+            decisionHeadline = decision.headline,
+            decisionReason = decision.reason,
+            phoneLookupName = lookupContactName(number),
         )
         val screeningOn = app.repo.settingsSnapshot.let { it.shieldEnabled && it.callScreen }
         if (!screeningOn) return
-        val trusted = gate == GateVerdict.PASS
-        val quiet = trusted && contactName != null
+        val appContext = applicationContext
+        val ringStartedAt = callDetails.creationTimeMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+        val sessionId = CallSessionIds.next(this)
         app.appScope.launch {
-            val receipt = app.repo.storeCall(result) ?: return@launch
+            val receipt = app.repo.storeCall(
+                judgement.result,
+                sourceKind = "PSTN_CALL",
+                dedupeKey = "PSTN|$sessionId|${number ?: "unknown"}|$ringStartedAt",
+                createdAt = ringStartedAt,
+                sessionId = sessionId,
+            ) ?: return@launch
+            com.squeezecoin.pandorashield.engine.PandoraLog.i(
+                "PandoraCall",
+                "screened number=${number ?: "unknown"} trusted=${judgement.trusted} quiet=${judgement.quiet} receipt=${receipt.receiptId}",
+            )
             AlertPoster.postCallAlert(
-                this@ScamCallScreeningService,
-                trusted = trusted,
-                contactName = contactName,
+                appContext,
+                trusted = judgement.trusted,
+                contactName = judgement.contactName,
                 number = number,
                 receiptId = receipt.receiptId,
-                quiet = quiet,
+                quiet = judgement.quiet,
             )
-            if (!quiet) {
-                CallAlertOverlay.show(this@ScamCallScreeningService, trusted, CallAlert.body(contactName, number), receipt.receiptId)
+            if (!judgement.quiet) {
+                CallAlertOverlay.show(
+                    appContext,
+                    judgement.trusted,
+                    CallAlert.body(judgement.contactName, number),
+                    receipt.receiptId,
+                )
             }
         }
+    }
+
+    private fun lookupContactName(number: String?): String? {
+        for (candidate in CellularScreening.lookupNumbers(number)) {
+            val found = phoneLookup(candidate) ?: phoneNumberUtilsMatch(candidate)
+            if (!found.isNullOrBlank()) return found
+        }
+        return null
+    }
+
+    private fun phoneLookup(number: String): String? {
+        return try {
+            val uri = android.net.Uri.withAppendedPath(
+                android.provider.ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+                android.net.Uri.encode(number),
+            )
+            contentResolver.query(
+                uri,
+                arrayOf(android.provider.ContactsContract.PhoneLookup.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
+    private fun phoneNumberUtilsMatch(number: String): String? {
+        val rows = loadContacts()
+        val hit = rows.firstOrNull { row ->
+            val stored = row.second ?: return@firstOrNull false
+            @Suppress("DEPRECATION")
+            android.telephony.PhoneNumberUtils.compare(this, number, stored) ||
+                CallRules.numbersMatch(number, stored)
+        }
+        return hit?.first
     }
 
     private fun loadContacts(): List<Pair<String?, String>> {
@@ -115,7 +166,8 @@ class ScamCallScreeningService : CallScreeningService() {
                 val nameIdx = c.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val idx = c.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
                 while (c.moveToNext()) {
-                    if (idx >= 0) out += c.getString(nameIdx) to c.getString(idx)
+                    val stored = if (idx >= 0) c.getString(idx) else null
+                    if (!stored.isNullOrBlank()) out += c.getString(nameIdx) to stored
                 }
             }
         } catch (_: SecurityException) {

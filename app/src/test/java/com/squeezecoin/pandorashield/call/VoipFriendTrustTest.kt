@@ -53,10 +53,10 @@ class VoipFriendTrustTest {
             listOf(carlos),
             emptySet(),
         )
-        val byName = VoipFriendTrust.decide(
+        val byNameOnly = VoipFriendTrust.decide(
             "tw.nekomimi.nekogram",
             "Telegram",
-            "Carlos Rivera",
+            "Squeeze Coin",
             null,
             null,
             false,
@@ -64,8 +64,8 @@ class VoipFriendTrustTest {
             emptySet(),
         )
         assertThat(byUri.trusted).isTrue()
-        assertThat(byName.trusted).isTrue()
-        assertThat(byName.displayName).isEqualTo("Carlos Rivera")
+        assertThat(byNameOnly.trusted).isFalse()
+        assertThat(byNameOnly.reason).isEqualTo("No contact match")
     }
 
     @Test
@@ -73,8 +73,8 @@ class VoipFriendTrustTest {
         val named = VoipFriendTrust.decide("com.whatsapp", "WhatsApp", "Squeeze Coin", null, null, false, emptyList(), emptySet())
         val raw = VoipFriendTrust.decide("com.whatsapp", "WhatsApp", "+1 415 555 0199", "+14155550199", null, false, emptyList(), emptySet())
         val contactNumber = VoipFriendTrust.decide("com.whatsapp", "WhatsApp", "+17542369166", "+17542369166", null, false, listOf(carlos), emptySet())
-        assertThat(named.trusted).isTrue()
-        assertThat(named.reason).isEqualTo("Saved WhatsApp contact name")
+        assertThat(named.trusted).isFalse()
+        assertThat(named.reason).isEqualTo("No contact match")
         assertThat(CallAlert.friendBody("WhatsApp", "Squeeze Coin", false)).isEqualTo("WhatsApp friend · Squeeze Coin")
         assertThat(raw.trusted).isFalse()
         assertThat(contactNumber.trusted).isTrue()

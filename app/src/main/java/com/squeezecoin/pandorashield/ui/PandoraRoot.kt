@@ -722,16 +722,13 @@ private fun ReceiptsScreen(vm: ShieldViewModel, onOpen: (ReceiptEntity) -> Unit 
     var sourceFilter by remember { mutableStateOf("ALL") }
     var verdictFilter by remember { mutableStateOf("ALL") }
     var flaggedOnly by remember { mutableStateOf(false) }
-    val visible = rows.filter { row ->
-        val feedOk = showAll || row.flagged || row.gate != "PASS"
-        val sourceOk = sourceFilter == "ALL" || row.sourceKind == sourceFilter ||
-            (sourceFilter == "NOTIFY" && row.sourceKind == "NOTIFY_ALL") ||
-            (sourceFilter == "PSTN" && row.sourceKind == "PSTN_CALL") ||
-            (sourceFilter == "VOIP" && row.sourceKind == "VOIP_CALL")
-        val verdictOk = verdictFilter == "ALL" || row.gate == verdictFilter
-        val flagOk = !flaggedOnly || row.flagged
-        feedOk && sourceOk && verdictOk && flagOk
-    }
+    val visible = com.squeezecoin.pandorashield.data.ReceiptFeed.visible(
+        rows,
+        showAll = showAll,
+        sourceFilter = sourceFilter,
+        verdictFilter = verdictFilter,
+        flaggedOnly = flaggedOnly,
+    )
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(if (showAll) "All Feed" else "Flagged feed", color = Lemon, fontWeight = FontWeight.Bold)
@@ -876,6 +873,7 @@ private fun SettingsScreen(
             if (it) onRequestContacts()
         }
         Text("WhatsApp, Telegram, Signal, Google Voice, and Messenger calls never reach Android call screening. Pandora can warn before you answer, and it cannot block those calls.", color = Mute, fontSize = 12.sp)
+        TrustedHandlesEditor(vm)
         Toggle("CA / wallet check", s.caCheck, vm::setCa)
         Toggle("Block with NXDOMAIN (off = 0.0.0.0)", s.nxdomain, vm::setNxdomain)
         Toggle("Clipboard check in foreground", s.clipboardCheck, vm::setClipboard)
@@ -1090,6 +1088,30 @@ private fun HomeStatRow(
                     Text("$time · ${row.gate}", color = verdictColor, fontSize = 12.sp)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TrustedHandlesEditor(vm: ShieldViewModel) {
+    val handles by vm.trustedCallers.collectAsState()
+    var draft by remember { mutableStateOf("") }
+    Text("Trusted handles", color = Lemon, fontWeight = FontWeight.SemiBold)
+    Text("Add package|name, for example org.telegram.messenger|Squeeze Coin. Trust this caller on a receipt uses the same list.", color = Mute, fontSize = 12.sp)
+    OutlinedTextField(
+        value = draft,
+        onValueChange = { draft = it },
+        label = { Text("package|handle") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    TextButton(onClick = {
+        vm.addTrustedHandle(draft)
+        draft = ""
+    }) { Text("Add trusted handle", color = Lemon) }
+    handles.sorted().forEach { key ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(key, color = Cream, fontSize = 12.sp)
+            TextButton(onClick = { vm.removeTrustedHandle(key) }) { Text("Remove", color = Lemon) }
         }
     }
 }

@@ -108,8 +108,20 @@ class ShieldViewModel(app: Application) : AndroidViewModel(app) {
 
     fun export() = viewModelScope.launch { exportJson.value = repo.exportReceiptsJson() }
 
+    val trustedCallers: StateFlow<Set<String>> = repo.settings.trustedCallerFlow.stateIn(
+        viewModelScope, SharingStarted.Eagerly, emptySet(),
+    )
+
     fun trustCaller(packageName: String, name: String) = viewModelScope.launch {
         repo.settings.trustCaller(packageName, name)
+    }
+
+    fun addTrustedHandle(raw: String) = viewModelScope.launch {
+        repo.settings.addTrustedHandle(raw)
+    }
+
+    fun removeTrustedHandle(key: String) = viewModelScope.launch {
+        repo.settings.removeTrustedHandle(key)
     }
 
     fun repairCalls() = viewModelScope.launch {
