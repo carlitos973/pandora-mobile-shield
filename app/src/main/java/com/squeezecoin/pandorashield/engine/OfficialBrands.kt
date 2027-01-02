@@ -145,13 +145,13 @@ object OfficialBrands {
         val folded = fold(h)
         val labels = folded.split('.', '-')
         entries.forEach { brand ->
-            val token = brand.token
+            val token = fold(brand.token)
             if (token.length < 3) return@forEach
             val hostLabels = labels.filter { it.length >= 3 }
             val hit = if (token.length < 4) {
                 hostLabels.any { it == token }
             } else {
-                folded.contains(token) ||
+                hostLabels.any { label -> label == token || (token.length >= 5 && label.contains(token)) } ||
                     hostLabels.any { label -> label.firstOrNull() == token.firstOrNull() && DomainMatcher.levenshtein(label, token) in 1..(if (token.length >= 8) 2 else 1) } ||
                     (folded.substringBefore('.').firstOrNull() == token.firstOrNull() && DomainMatcher.levenshtein(folded.substringBefore('.'), token) in 1..(if (token.length >= 8) 2 else 1))
             }

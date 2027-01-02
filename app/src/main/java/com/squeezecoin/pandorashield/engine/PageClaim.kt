@@ -28,6 +28,14 @@ object PageClaim {
         return listOf(title, metas, stripped).joinToString(" ").replace(Regex("\\s+"), " ").trim()
     }
 
+    fun bodyText(html: String): String {
+        val stripped = html
+            .replace(Regex("(?is)<script[^>]*>.*?</script>"), " ")
+            .replace(Regex("(?is)<style[^>]*>.*?</style>"), " ")
+            .replace(Regex("(?is)<[^>]+>"), " ")
+        return stripped.replace(Regex("\\s+"), " ").trim()
+    }
+
     fun title(html: String): String =
         Regex("(?is)<title[^>]*>(.*?)</title>").find(html)?.groupValues?.get(1)?.trim().orEmpty()
 

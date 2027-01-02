@@ -140,6 +140,27 @@ class ShieldRepository(private val context: Context) {
 
     suspend fun receiptsSeen(dedupeKey: String): Boolean = db.receipts().byDedupe(dedupeKey) != null
 
+    suspend fun latestLinkReceipt(url: String): ReceiptEntity? =
+        db.receipts().all().firstOrNull { row ->
+            row.kind == "LINK" && (row.subject.contains(url) || row.reason.contains(url) || row.json.contains(url))
+        }
+
+    suspend fun debugReceipts(): String =
+        db.receipts().all().take(8).joinToString(" | ") { "${it.sourceKind}:${it.gate}:${it.subject}:${it.createdAt}" }
+
+    suspend fun latestNotifyReceipt(url: String, since: Long): ReceiptEntity? =
+        db.receipts().all().firstOrNull { row ->
+            row.createdAt + 5_000 >= since &&
+                row.sourceKind == "NOTIFY_LINK" &&
+                row.gate != "INCOMPLETE" &&
+                (
+                    row.subject.contains(url.trimEnd('/')) ||
+                        url.contains(row.subject.trimEnd('/')) ||
+                        row.reason.contains(com.squeezecoin.pandorashield.engine.Extractor.coalesceHost(url)) ||
+                        row.json.contains(com.squeezecoin.pandorashield.engine.Extractor.coalesceHost(url))
+                    )
+        }
+
     suspend fun storeLinkScan(
         result: ScanResult,
         dedupeKey: String,
@@ -153,6 +174,9 @@ class ShieldRepository(private val context: Context) {
 
     private val liveLookup = com.squeezecoin.pandorashield.engine.LiveSiteLookup(context.filesDir)
 
+    var listsEnabled: Boolean
+        get() = liveLookup.listsEnabled
+        set(value) { liveLookup.listsEnabled = value }
     @Volatile var settingsSnapshot: ShieldSettings = ShieldSettings()
         private set
     @Volatile private var safeBrowsingKeySnapshot: String = ""
@@ -179,7 +203,7 @@ class ShieldRepository(private val context: Context) {
         }
         val report = siteEngine.verify(url)
         val host = report.host
-        val localHit = blockedDomains().firstOrNull { listed ->
+        val localHit = if (!listsEnabled) null else blockedDomains().firstOrNull { listed ->
             host == listed || host.endsWith(".$listed")
         }
         if (localHit != null) {

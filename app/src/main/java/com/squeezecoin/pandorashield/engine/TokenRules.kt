@@ -49,6 +49,19 @@ object TokenRules {
         if (v.isHoneypot.equals("yes", true)) {
             out += Flag("red", "honeypot", "This token is flagged as a honeypot (buyers may not be able to sell).", "coingecko")
         }
+        val extensions = v.tokenExtensions.map { it.lowercase() }
+        if (extensions.any { it.contains("permanentdelegate") }) {
+            out += Flag("red", "permanent_delegate", "A permanent delegate can move or burn this token from any account.", "solana")
+        }
+        if (extensions.any { it.contains("transferfee") }) {
+            out += Flag("amber", "transfer_fee", "This Token-2022 mint charges a transfer fee.", "solana")
+        }
+        if (extensions.any { it.contains("transferhook") }) {
+            out += Flag("amber", "transfer_hook", "This Token-2022 mint runs a transfer hook on every transfer.", "solana")
+        }
+        if (v.defaultFrozen || extensions.any { it.contains("defaultaccountstate") }) {
+            out += Flag("amber", "default_frozen", "New token accounts start frozen until the issuer thaws them.", "solana")
+        }
         val hc = v.holdersCount
         if (hc != null && hc < HOLDERS_AMBER) {
             out += Flag("amber", "few_holders", "Only $hc holders.", "coingecko")

@@ -11,6 +11,8 @@ data class MintAccount(
     val freezeAuthority: String? = null,
     val supply: String? = null,
     val decimals: Int? = null,
+    val extensions: List<String> = emptyList(),
+    val defaultFrozen: Boolean = false,
 )
 
 data class VaultBalance(val mint: String, val uiAmount: Double)
@@ -96,12 +98,28 @@ class SolanaRpcClient(
             ?.optJSONObject("parsed")
             ?.optJSONObject("info")
             ?: return MintAccount(false, body.json?.optJSONObject("error")?.optString("message") ?: "Mint account not found")
+        val extensions = info.optJSONArray("extensions")
+        val names = mutableListOf<String>()
+        var defaultFrozen = false
+        if (extensions != null) {
+            for (i in 0 until extensions.length()) {
+                val row = extensions.optJSONObject(i) ?: continue
+                val name = row.optString("extension")
+                if (name.isNotBlank()) names += name
+                if (name.equals("defaultAccountState", true)) {
+                    val state = row.optJSONObject("state")?.optString("accountState").orEmpty()
+                    if (state.equals("frozen", true)) defaultFrozen = true
+                }
+            }
+        }
         val account = MintAccount(
             ok = true,
             mintAuthority = authority(info, "mintAuthority"),
             freezeAuthority = authority(info, "freezeAuthority"),
             supply = info.optString("supply").ifBlank { null },
             decimals = info.optInt("decimals").takeIf { info.has("decimals") },
+            extensions = names,
+            defaultFrozen = defaultFrozen,
         )
         val raw = account.supply
         if (raw != null) {

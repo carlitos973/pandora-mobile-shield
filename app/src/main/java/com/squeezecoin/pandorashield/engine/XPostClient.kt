@@ -173,11 +173,17 @@ internal fun parseFx(body: String?, source: String): XFetch {
             }
         }
         tweet.optJSONObject("card")?.optString("url")?.takeIf { it.isNotBlank() }?.let { links += it }
+        val article = tweet.optJSONObject("article")
+        val articleText = listOf(
+            article?.optString("title").orEmpty(),
+            article?.optString("preview_text").orEmpty(),
+        ).filter { it.isNotBlank() }.joinToString("\n")
+        val text = listOf(tweet.optString("text"), articleText).filter { it.isNotBlank() }.joinToString("\n")
         XFetch(
             XPost(
                 url = tweet.optString("url"),
                 id = tweet.optString("id").ifBlank { null },
-                text = tweet.optString("text"),
+                text = text,
                 author = author,
                 media = media,
                 links = links.distinct(),

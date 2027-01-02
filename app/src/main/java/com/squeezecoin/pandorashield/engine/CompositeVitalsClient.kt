@@ -297,6 +297,8 @@ class CompositeVitalsClient(
             supply = supply.rawAmount ?: m.supply,
             isHoneypot = g.isHoneypot,
             developerHoldingPct = g.developerHoldingPct,
+            tokenExtensions = m.extensions,
+            defaultFrozen = m.defaultFrozen,
             source = name,
             gaps = gaps,
             sources = sources,

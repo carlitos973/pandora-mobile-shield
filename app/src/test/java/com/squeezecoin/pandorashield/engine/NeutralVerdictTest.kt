@@ -154,7 +154,7 @@ private class CleanLookup(
         if (rdapFailed) RdapAnswer(null, null, true, "RDAP failed")
         else RdapAnswer(ageDays, "Registrar", ageDays == null, "registered $ageDays days ago")
     override suspend fun tls(host: String) =
-        if (tlsFailed) TlsAnswer(null, null, true, "TLS failed") else TlsAnswer("Test CA", "2020", false, "cert", certAgeDays = 400)
+        if (tlsFailed) TlsAnswer(null, null, true, "TLS failed") else TlsAnswer("Test CA", "2020", false, "cert", certAgeDays = 400, firstSeenDays = 400)
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
         SafeBrowsingAnswer(false, "Safe Browsing not configured", skipped = true)

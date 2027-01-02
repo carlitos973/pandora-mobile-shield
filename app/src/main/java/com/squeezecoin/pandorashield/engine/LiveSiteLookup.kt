@@ -125,7 +125,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             else {
                 val issued = cert.notBefore.toInstant()
                 val certAge = ChronoUnit.DAYS.between(issued, Instant.now()).toInt()
-                val firstSeen = crtShFirstSeenDays(host)
+                val firstSeen = crtShFirstSeenDays(host) ?: crtShFirstSeenDays(host)
                 TlsAnswer(
                     cert.issuerX500Principal.name,
                     issued.toString(),
@@ -171,7 +171,10 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         awaitFeedsReady(LIST_WAIT_MS)
     }
 
+    @Volatile var listsEnabled: Boolean = true
+
     override suspend fun lists(host: String): ListAnswer = withContext(Dispatchers.IO) {
+        if (!listsEnabled) return@withContext ListAnswer(null, true, "lists off")
         if (!listsReady) {
             val ready = awaitFeedsReady(LIST_WAIT_MS)
             if (!ready) {
@@ -611,7 +614,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     }
 
     private fun crtShFirstSeenDays(host: String): Int? {
-        val body = getCapped("https://crt.sh/?q=$host&output=json", 200_000, 2_500) ?: return null
+        val body = getCapped("https://crt.sh/?q=$host&output=json", 200_000, 8_000) ?: return null
         return try {
             val arr = JSONArray(body)
             var oldest: Instant? = null

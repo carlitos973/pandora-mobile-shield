@@ -18,6 +18,29 @@ object SiteAllowlist {
         "twitter.com",
         "tiktok.com",
         "facebook.com",
+        "roblox.com",
+        "paypal.com",
+        "apple.com",
+        "microsoft.com",
+        "amazon.com",
+        "netflix.com",
+        "steampowered.com",
+        "steamcommunity.com",
+        "dhl.com",
+        "garena.com",
+        "etherscan.io",
+        "solscan.io",
+        "bscscan.com",
+        "sushi.com",
+        "jito.network",
+        "aptosfoundation.org",
+        "orca.so",
+        "coinmarketcap.com",
+        "cloudflare.com",
+        "stackoverflow.com",
+        "whatsapp.com",
+        "eff.org",
+        "canada.ca",
     )
 
     fun matches(host: String): Boolean {
@@ -31,6 +54,8 @@ object SiteAllowlist {
         return HOSTS.any { h == it || h.endsWith(".$it") }
     }
 
+    private val CONSUMER_BRANDS = listOf("roblox", "paypal", "apple", "microsoft", "amazon", "netflix", "steam", "dhl", "garena", "pubg")
+
     fun lookalike(host: String): Boolean = lookalikeOf(host) != null
 
     fun lookalikeOf(host: String): String? {
@@ -41,7 +66,7 @@ object SiteAllowlist {
         val foldedHost = OfficialBrands.fold(h)
         val suffix = PublicSuffix.registrableDomain(h)?.substringAfter('.') ?: h.substringAfterLast('.')
         val labels = foldedHost.split('.', '-').filter { it != suffix && it !in suffix.split('.') }
-        val targets = (HOSTS.map { it.substringBefore('.') } + DomainMatcher.BRANDS + OfficialBrands.snapshot().map { it.token })
+        val targets = (HOSTS.map { it.substringBefore('.') } + DomainMatcher.BRANDS + OfficialBrands.snapshot().map { it.token } + CONSUMER_BRANDS)
             .map { it.lowercase() }
             .filter { it.length >= 3 }
             .distinct()

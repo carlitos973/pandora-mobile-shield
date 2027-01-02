@@ -11,7 +11,7 @@ private class Up(val to: (String) -> String = { it }, val listed: Set<String> = 
     override suspend fun dns(host: String) = DnsAnswer(true, false, "resolved")
     override suspend fun redirects(url: String) = to(url).let { RedirectAnswer(listOf(url, it).distinct(), it, false, "$url -> $it") }
     override suspend fun rdap(host: String) = RdapAnswer(age, null, age == null, if (age == null) "RDAP failed" else "$age days")
-    override suspend fun tls(host: String) = TlsAnswer("CA", "2026", false, "cert")
+    override suspend fun tls(host: String) = TlsAnswer("CA", "2026", false, "cert", certAgeDays = 40, firstSeenDays = 400)
     override suspend fun lists(host: String) = ListAnswer(host.takeIf { it in listed }, true, "")
     override suspend fun safeBrowsing(url: String, apiKey: String?) = SafeBrowsingAnswer(false, "", skipped = true)
 }
