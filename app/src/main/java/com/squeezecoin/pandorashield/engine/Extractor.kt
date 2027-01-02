@@ -24,12 +24,14 @@ data class FoundLink(
 
 object Extractor {
     private val URL_RE = Regex(
-        """(?i)\b((?:https?://|www\.)[^\s<>"'\\]+|(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:/[^\s<>"'\\]*)?|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,24}|xn--[a-z0-9-]{2,59})(?:/[^\s<>"'\\]*)?)""",
+        """(?i)\b((?:https?://|www\.)[^\s<>"'\\]+|(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:/[^\s<>"'\\]*)?|(?:[\p{L}0-9](?:[\p{L}0-9-]{0,61}[\p{L}0-9])?\.)+(?:[\p{L}]{2,24}|xn--[a-z0-9-]{2,59})(?:/[^\s<>"'\\]*)?)""",
     )
     private val SHORTENERS = setOf(
         "bit.ly", "t.co", "t.me", "telegram.me", "tinyurl.com", "goo.gl", "ow.ly", "is.gd", "buff.ly", "cutt.ly",
         "rebrand.ly", "shorturl.at", "rb.gy", "t.ly", "v.gd", "tiny.cc", "lnkd.in", "s.id", "trib.al",
         "youtu.be",
+        "dub.sh", "short.io", "clck.ru", "linktr.ee", "bit.do", "x.gd", "cutt.us", "surl.li",
+        "snip.ly", "bl.ink", "vk.cc", "b.link", "qrfy.io", "shorturl.asia",
     )
 
     fun isRedirectorHost(host: String): Boolean {
@@ -48,6 +50,7 @@ object Extractor {
     private val SOLANA_RE = Regex("""\b[1-9A-HJ-NP-Za-km-z]{32,44}\b""")
     private val EVM_RE = Regex("""\b0x[a-fA-F0-9]{40}\b""")
     private val TRAILING = charArrayOf('.', ',', ';', ':', ')', ']', '}', '!', '?', '"', '\'')
+    private val FILE_TLDS = setOf("db", "jpg", "jpeg", "png", "gif", "webp", "kts", "gradle", "json", "xml", "txt", "md", "apk", "pdf", "zip")
 
     fun reveal(text: String): RevealedText {
         var obfuscated = false
@@ -58,16 +61,7 @@ object Extractor {
             obfuscated = true
             s = stripped
         }
-        val mapped = buildString(s.length) {
-            s.forEach { ch ->
-                val repl = LOOKALIKE[ch]
-                if (repl != null) {
-                    lookalike = true
-                    append(repl)
-                } else append(ch)
-            }
-        }
-        s = mapped
+        if (s.any { LOOKALIKE.containsKey(it) }) lookalike = true
         val beforeScheme = s
         s = s.replace(Regex("(?i)hxxps://"), "https://").replace(Regex("(?i)hxxp://"), "http://")
         s = s.replace(Regex("(?i)hxxps\\[://]"), "https://").replace(Regex("(?i)hxxp\\[://]"), "http://")
@@ -98,7 +92,8 @@ object Extractor {
             if (insideEmail(revealed.text, m.range.first, m.range.last)) return@forEach
             val cleaned = trimUrl(raw)
             val host = hostOf(cleaned) ?: return@forEach
-            if (!PublicSuffix.registrable(host)) return@forEach
+            val explicit = cleaned.startsWith("http://", true) || cleaned.startsWith("https://", true)
+            if (!explicit && (!PublicSuffix.registrable(host) || host.substringAfterLast('.') in FILE_TLDS)) return@forEach
             if (looksLikeVersionOrNumber(host)) return@forEach
             val http = raw.startsWith("http://", true) || cleaned.startsWith("http://", true)
             val normalized = normalizeLink(cleaned, host)
@@ -167,6 +162,9 @@ object Extractor {
         }
         s = s.substringBefore(':')
         s = s.trim('.').lowercase()
+        if (s.any { it.code > 127 }) {
+            s = runCatching { java.net.IDN.toASCII(s) }.getOrDefault(s).lowercase()
+        }
         if (s.startsWith("www.")) s = s.removePrefix("www.")
         if (s.isEmpty() || s == "localhost") return s.ifEmpty { null }
         if (!s.contains('.') && !s.contains(':')) return null
@@ -177,8 +175,11 @@ object Extractor {
         var h = host.trim().lowercase().trim('/')
         h = h.substringBefore('/').substringBefore('?').substringBefore('#')
         h = h.substringAfter('@')
-        h = h.substringBefore(':')
+        if (!h.startsWith("[") && !h.contains("::")) h = h.substringBefore(':')
         h = h.trim('.')
+        if (h.any { it.code > 127 }) {
+            h = runCatching { java.net.IDN.toASCII(h) }.getOrDefault(h)
+        }
         if (h.startsWith("www.")) h = h.removePrefix("www.")
         return h
     }
@@ -195,7 +196,7 @@ object Extractor {
      */
     fun verdictKey(url: String): String {
         val host = coalesceHost(url)
-        return if (isRedirectorHost(host)) coalesceUrl(url) else host
+        return coalesceUrl(url)
     }
 
     /**
@@ -260,10 +261,14 @@ object Extractor {
             lower.startsWith("http://") -> s.substring(7)
             else -> s
         }
+        val authority = path.substringBefore('/')
+        val port = authority.substringAfter(':', missingDelimiterValue = "").takeIf { it.all(Char::isDigit) && it.isNotEmpty() }
         val slash = path.indexOf('/')
         val rest = if (slash >= 0) path.substring(slash) else ""
         val scheme = if (lower.startsWith("http://")) "http" else "https"
-        return "$scheme://${host.lowercase()}$rest".trimEnd('/')
+        val portPart = if (port != null && port != "80" && port != "443") ":$port" else ""
+        val shown = if (authority.lowercase().startsWith("www.")) "www.${host.lowercase()}" else host.lowercase()
+        return "$scheme://$shown$portPart$rest".trimEnd('/')
     }
 
     private fun looksLikeVersionOrNumber(host: String): Boolean {

@@ -12,7 +12,6 @@ object CallJunkFilter {
     fun isNotACall(raw: String?): Boolean {
         val value = raw?.trim().orEmpty()
         if (value.isEmpty()) return false
-        if (value.equals(VoipCallParser.UNKNOWN_CALLER, ignoreCase = true)) return true
         if (value.equals("Unknown", ignoreCase = true)) return false
         if (VoipCallParser.isChatSummaryText(value)) return true
         if (CHAT_COUNT.containsMatchIn(value)) return true

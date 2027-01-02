@@ -139,7 +139,17 @@ class DnsShieldVpnService : VpnService() {
             val host = Extractor.normalizeHost(query.qname)
             val dnsResponse = try {
                 val settings = repo.settings.current()
-                val match = DomainMatcher.match(host, repo.blockedDomains(), repo.allowDomains())
+                val allow = repo.allowDomains()
+                if (allow.any { host == it || host.endsWith(".$it") }) {
+                    val allowed = forward(query.dnsPayload) ?: DnsPacket.buildNxDomain(query)
+                    val response = DnsPacket.wrapUdpResponse(query, allowed)
+                    try {
+                        output.write(response)
+                    } catch (_: Exception) {
+                    }
+                    continue
+                }
+                val match = DomainMatcher.match(host, repo.blockedDomains(), allow)
                 val feedHit = repo.liveFeedHit(host)
                 val cached = repo.cachedSite(host)
                 val block = match.blocked || feedHit != null ||
@@ -148,13 +158,8 @@ class DnsShieldVpnService : VpnService() {
                 if (block) {
                     repo.scanDomainAndStore(host, ScanKind.DNS)
                     if (settings.nxdomain) DnsPacket.buildNxDomain(query) else DnsPacket.buildSinkhole(query)
-                } else if (cached?.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT ||
-                    cached?.label == com.squeezecoin.pandorashield.engine.SiteLabel.NO_RED_FLAGS
-                ) {
-                    forward(query.dnsPayload) ?: DnsPacket.buildNxDomain(query)
                 } else {
-                    repo.verifySiteAsync(host)
-                    if (settings.nxdomain) DnsPacket.buildNxDomain(query) else DnsPacket.buildSinkhole(query)
+                    forward(query.dnsPayload) ?: DnsPacket.buildNxDomain(query)
                 }
             } catch (error: Exception) {
                 ShieldLog.e("DNS shield query failed for $host", error)

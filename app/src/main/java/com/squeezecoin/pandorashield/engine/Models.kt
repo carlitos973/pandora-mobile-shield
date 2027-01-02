@@ -55,6 +55,8 @@ data class TokenVitals(
     val freezeAuthority: String? = null,
     val isHoneypot: String? = null,
     val developerHoldingPct: Double? = null,
+    val tokenExtensions: List<String> = emptyList(),
+    val defaultFrozen: Boolean = false,
     val source: String = "none",
     val gaps: List<String> = emptyList(),
     val sources: List<SourceStatus> = emptyList(),

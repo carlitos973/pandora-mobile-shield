@@ -31,8 +31,8 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         .build()
     private val feedHttp = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .callTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .callTimeout(180, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
@@ -75,15 +75,20 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
                 return@withContext RedirectAnswer(chain, current, true, "redirect timeout")
             }
             chain += current
-            val next = hop(current) ?: return@withContext RedirectAnswer(chain, current, false, chain.joinToString(" -> "))
-            if (next == current) return@withContext RedirectAnswer(chain, current, false, chain.joinToString(" -> "))
-            current = next
+            when (val hop = hop(current)) {
+                is Hop.Fail -> return@withContext RedirectAnswer(chain, current, true, hop.detail)
+                Hop.End -> return@withContext RedirectAnswer(chain, current, false, chain.joinToString(" -> "))
+                is Hop.Next -> {
+                    if (hop.url == current) return@withContext RedirectAnswer(chain, current, false, chain.joinToString(" -> "))
+                    current = hop.url
+                }
+            }
         }
         RedirectAnswer(chain, current, true, "more than 5 redirects")
     }
 
     override suspend fun rdap(host: String): RdapAnswer = withContext(Dispatchers.IO) {
-        val registrable = registrableDomain(host)
+        val registrable = PublicSuffix.registrableDomain(host) ?: registrableDomain(host)
         parseRdap(getFollow("https://rdap.org/domain/$registrable", "application/rdap+json"))?.let { return@withContext it }
         val bootstrap = registryRdapBase(registrable)
         if (bootstrap != null) {
@@ -97,10 +102,15 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     override fun listVersion(): String = "feeds@$listLoadedAt blocked=$blockedCount"
 
     override suspend fun page(url: String): PageAnswer = withContext(Dispatchers.IO) {
-        val html = getCapped(url, 180_000, 3_000)
+        val html = getCapped(url, 180_000, 8_000)
             ?: return@withContext PageAnswer("", "", true, "page fetch failed")
-        PageAnswer(PageClaim.title(html), PageClaim.visibleText(html).take(4_000), false, "page read")
-            .let { it.copy(text = html.take(180_000)) }
+        if (PageClaim.suspectedPhishing(html)) {
+            return@withContext PageAnswer(PageClaim.title(html), html.take(180_000), false, "Cloudflare suspected phishing")
+        }
+        if (PageClaim.challengePage(html)) {
+            return@withContext PageAnswer(PageClaim.title(html), html.take(180_000), true, "page challenge")
+        }
+        PageAnswer(PageClaim.title(html), html.take(180_000), false, "page read")
     }
 
     override suspend fun tls(host: String): TlsAnswer = withContext(Dispatchers.IO) {
@@ -115,7 +125,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             else {
                 val issued = cert.notBefore.toInstant()
                 val certAge = ChronoUnit.DAYS.between(issued, Instant.now()).toInt()
-                val firstSeen = crtShFirstSeenDays(host)
+                val firstSeen = crtShFirstSeenDays(host) ?: crtShFirstSeenDays(host)
                 TlsAnswer(
                     cert.issuerX500Principal.name,
                     issued.toString(),
@@ -161,7 +171,10 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         awaitFeedsReady(LIST_WAIT_MS)
     }
 
+    @Volatile var listsEnabled: Boolean = true
+
     override suspend fun lists(host: String): ListAnswer = withContext(Dispatchers.IO) {
+        if (!listsEnabled) return@withContext ListAnswer(null, true, "lists off")
         if (!listsReady) {
             val ready = awaitFeedsReady(LIST_WAIT_MS)
             if (!ready) {
@@ -197,7 +210,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
                     .put("threatEntries", JSONArray().put(JSONObject().put("url", url))),
             )
         val result = HttpJson.post(endpoint, payload.toString(), http)
-        if (!result.ok) return@withContext SafeBrowsingAnswer(false, "Safe Browsing lookup failed")
+        if (!result.ok) return@withContext SafeBrowsingAnswer(false, "Safe Browsing lookup failed", failed = true)
         val hit = (result.json?.optJSONArray("matches")?.length() ?: 0) > 0
         SafeBrowsingAnswer(hit, if (hit) "Safe Browsing hit" else "Safe Browsing clean")
     }
@@ -284,7 +297,10 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
                 markFeedUnavailable("feed-$index.txt", error)
                 false
             }
-            if (!saved) return@forEachIndexed
+            if (!saved) {
+                markFeedUnavailable("feed-$index.txt", IllegalStateException("download failed"))
+                return@forEachIndexed
+            }
             any = true
             val parsed = try {
                 if (file != null) parseFeedFile(file, url) else FeedHosts(emptySet())
@@ -404,7 +420,13 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
         }
     }
 
-    private fun hop(url: String): String? {
+    private sealed class Hop {
+        data class Next(val url: String) : Hop()
+        data object End : Hop()
+        data class Fail(val detail: String) : Hop()
+    }
+
+    private fun hop(url: String): Hop {
         return try {
             val request = Request.Builder()
                 .url(url)
@@ -412,21 +434,25 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
                 .get()
                 .build()
             http.newCall(request).execute().use { response ->
-                if (response.code in 300..399) return response.header("Location")?.let { resolve(url, it) }
+                if (response.code in 300..399) {
+                    val next = response.header("Location")?.let { resolve(url, it) }
+                    return if (next == null) Hop.Fail("redirect missing location") else Hop.Next(next)
+                }
                 val body = response.body?.string().orEmpty().take(80_000)
-                htmlRedirect(url, body)
+                val html = htmlRedirect(url, body)
+                if (html != null) Hop.Next(html) else Hop.End
             }
         } catch (error: Exception) {
-            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "redirect failed url=$url ${error.message}")
-            null
+            com.squeezecoin.pandorashield.engine.PandoraLog.i("PandoraLink", "redirect failed ${error.javaClass.simpleName}")
+            Hop.Fail(error.message ?: "redirect failed")
         }
     }
 
     private fun htmlRedirect(base: String, html: String): String? {
         val meta = Regex("""(?is)<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*url=([^"'>\s]+)""")
             .find(html)?.groupValues?.get(1)
-        val js = Regex("""(?is)(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']""")
-            .find(html)?.groupValues?.get(1)
+        val js = Regex("""(?is)(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']|location\.(?:replace|assign)\(\s*["']([^"']+)["']""")
+            .find(html)?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }
         val next = meta ?: js ?: return null
         return resolve(base, next.trim())
     }
@@ -577,8 +603,9 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
             val client = http.newBuilder().callTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS).followRedirects(true).build()
             val request = Request.Builder().url(url).header("User-Agent", BROWSER_UA).get().build()
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
+                if (!response.isSuccessful && response.code != 403 && response.code != 401) return null
                 val bytes = response.body?.bytes() ?: return null
+                if (bytes.isEmpty()) return null
                 String(bytes.copyOf(minOf(bytes.size, maxBytes)))
             }
         } catch (_: Exception) {
@@ -587,7 +614,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
     }
 
     private fun crtShFirstSeenDays(host: String): Int? {
-        val body = getCapped("https://crt.sh/?q=$host&output=json", 200_000, 2_500) ?: return null
+        val body = getCapped("https://crt.sh/?q=$host&output=json", 200_000, 8_000) ?: return null
         return try {
             val arr = JSONArray(body)
             var oldest: Instant? = null
@@ -616,7 +643,7 @@ class LiveSiteLookup(private val cacheDir: java.io.File? = null) : SiteLookup {
 
     companion object {
         val LIST_URLS = listOf(
-            "https://raw.githubusercontent.com/MetaMask/eth-phishing-detect/master/src/config.json",
+            "https://raw.githubusercontent.com/MetaMask/eth-phishing-detect/main/src/config.json",
             "https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/domains.json",
             "https://openphish.com/feed.txt",
             "https://data.phishtank.com/data/online-valid.csv",

@@ -24,6 +24,16 @@ object OfficialBrands {
     @Volatile var version: Int = 0
         private set
 
+    fun ensureLoaded() {
+        if (entries.isNotEmpty()) return
+        val json = sequenceOf(
+            java.io.File("src/main/assets/official-domains.json"),
+            java.io.File("app/src/main/assets/official-domains.json"),
+        ).firstOrNull { it.isFile }?.readText()
+            ?: OfficialBrands::class.java.classLoader?.getResourceAsStream("official-domains.json")?.bufferedReader()?.readText()
+        if (!json.isNullOrBlank()) load(json)
+    }
+
     fun load(json: String) {
         val root = JSONObject(json)
         val brands = root.getJSONArray("brands")
@@ -129,16 +139,22 @@ object OfficialBrands {
     fun denialFor(brand: BrandEntry): BrandDenial? = brand.denials.firstOrNull()
 
     fun impersonation(host: String): String? {
+        ensureLoaded()
         val h = Extractor.normalizeHost(host)
-        if (h.isBlank() || official(h)) return null
+        if (h.isBlank() || h == "youtu.be" || h == "t.co" || official(h)) return null
         val folded = fold(h)
         val labels = folded.split('.', '-')
         entries.forEach { brand ->
-            val token = brand.token
+            val token = fold(brand.token)
             if (token.length < 3) return@forEach
-            val hit = folded.contains(token) ||
-                labels.any { label -> label.length >= 3 && DomainMatcher.levenshtein(label, token) in 1..2 } ||
-                DomainMatcher.levenshtein(folded.substringBefore('.'), token) in 1..2
+            val hostLabels = labels.filter { it.length >= 3 }
+            val hit = if (token.length < 4) {
+                hostLabels.any { it == token }
+            } else {
+                hostLabels.any { label -> label == token || (token.length >= 5 && label.contains(token)) } ||
+                    hostLabels.any { label -> label.firstOrNull() == token.firstOrNull() && DomainMatcher.levenshtein(label, token) in 1..(if (token.length >= 8) 2 else 1) } ||
+                    (folded.substringBefore('.').firstOrNull() == token.firstOrNull() && DomainMatcher.levenshtein(folded.substringBefore('.'), token) in 1..(if (token.length >= 8) 2 else 1))
+            }
             if (hit) return brand.brand
         }
         return null

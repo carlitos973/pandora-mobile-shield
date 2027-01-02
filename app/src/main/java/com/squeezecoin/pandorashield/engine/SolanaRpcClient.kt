@@ -11,6 +11,8 @@ data class MintAccount(
     val freezeAuthority: String? = null,
     val supply: String? = null,
     val decimals: Int? = null,
+    val extensions: List<String> = emptyList(),
+    val defaultFrozen: Boolean = false,
 )
 
 data class VaultBalance(val mint: String, val uiAmount: Double)
@@ -96,12 +98,28 @@ class SolanaRpcClient(
             ?.optJSONObject("parsed")
             ?.optJSONObject("info")
             ?: return MintAccount(false, body.json?.optJSONObject("error")?.optString("message") ?: "Mint account not found")
+        val extensions = info.optJSONArray("extensions")
+        val names = mutableListOf<String>()
+        var defaultFrozen = false
+        if (extensions != null) {
+            for (i in 0 until extensions.length()) {
+                val row = extensions.optJSONObject(i) ?: continue
+                val name = row.optString("extension")
+                if (name.isNotBlank()) names += name
+                if (name.equals("defaultAccountState", true)) {
+                    val state = row.optJSONObject("state")?.optString("accountState").orEmpty()
+                    if (state.equals("frozen", true)) defaultFrozen = true
+                }
+            }
+        }
         val account = MintAccount(
             ok = true,
             mintAuthority = authority(info, "mintAuthority"),
             freezeAuthority = authority(info, "freezeAuthority"),
             supply = info.optString("supply").ifBlank { null },
             decimals = info.optInt("decimals").takeIf { info.has("decimals") },
+            extensions = names,
+            defaultFrozen = defaultFrozen,
         )
         val raw = account.supply
         if (raw != null) {
@@ -403,7 +421,7 @@ class SolanaRpcClient(
             row.optString("address").takeIf { it.isNotBlank() }?.let { addresses += it }
         }
         val labels = ownerLabels(addresses)
-        val snap = HolderSnapshot(true, top10Pct = top10, topWalletPct = top1, accounts = arr.length(), labels = labels)
+        val snap = HolderSnapshot(true, top10Pct = top10, topWalletPct = top1, accounts = arr.length(), labels = labels, addresses = addresses)
         LargestCache.put(mint, snap)
         return snap
     }
@@ -498,6 +516,18 @@ class SolanaRpcClient(
         } catch (_: Exception) {
             null
         }
+    }
+
+    suspend fun parsedTokenOwner(tokenAccount: String): String? {
+        val body = rpc("getAccountInfo", JSONArray().put(tokenAccount).put(JSONObject().put("encoding", "jsonParsed")))
+        return body.json
+            ?.optJSONObject("result")
+            ?.optJSONObject("value")
+            ?.optJSONObject("data")
+            ?.optJSONObject("parsed")
+            ?.optJSONObject("info")
+            ?.optString("owner")
+            ?.takeIf { it.isNotBlank() }
     }
 
     suspend fun tokenAccountsByOwner(owner: String): List<VaultBalance> {

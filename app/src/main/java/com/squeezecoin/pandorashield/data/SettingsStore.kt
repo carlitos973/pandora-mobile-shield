@@ -73,14 +73,14 @@ class SettingsStore(private val context: Context) {
             filterNonContacts = p[K.nonContacts] ?: false,
             silenceUnknown = p[K.silenceUnknown] ?: true,
             rejectFailedStir = p[K.rejectStir] ?: true,
-            clipboardCheck = p[K.clipboard] ?: true,
+            clipboardCheck = p[K.clipboard] ?: false,
             freeVitals = p[K.freeVitals] ?: true,
             paidCoinGecko = p[K.paidCg] ?: false,
             paidPandoraMcp = p[K.paidMcp] ?: false,
-            coinGeckoKey = p[K.cgKey] ?: "",
+            coinGeckoKey = SecretBox.open(p[K.cgKey]),
             mcpUrl = p[K.mcpUrl] ?: "",
-            mcpToken = p[K.mcpToken] ?: "",
-            safeBrowsingKey = p[K.safeBrowsing] ?: "",
+            mcpToken = SecretBox.open(p[K.mcpToken]),
+            safeBrowsingKey = SecretBox.open(p[K.safeBrowsing]),
         )
     }
 
@@ -104,11 +104,11 @@ class SettingsStore(private val context: Context) {
     suspend fun setPaidMcp(on: Boolean) = setBool(K.paidMcp, on)
 
     suspend fun setSafeBrowsingKey(v: String) {
-        context.dataStore.edit { it[K.safeBrowsing] = v }
+        context.dataStore.edit { it[K.safeBrowsing] = SecretBox.seal(v) }
     }
 
     suspend fun setCoinGeckoKey(v: String) {
-        context.dataStore.edit { it[K.cgKey] = v }
+        context.dataStore.edit { it[K.cgKey] = SecretBox.seal(v) }
     }
 
     suspend fun trustedCallers(): Set<String> =
@@ -139,7 +139,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setMcp(url: String, token: String) {
         context.dataStore.edit {
             it[K.mcpUrl] = url
-            it[K.mcpToken] = token
+            it[K.mcpToken] = SecretBox.seal(token)
         }
     }
 

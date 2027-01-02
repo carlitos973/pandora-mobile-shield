@@ -94,7 +94,7 @@ private class HangingLookup : SiteLookup {
     }
     override suspend fun tls(host: String): TlsAnswer {
         delay(5_000)
-        return TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
+        return TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400, firstSeenDays = 400)
     }
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
@@ -117,7 +117,7 @@ private class FlakyThenOkLookup : SiteLookup {
     }
     override suspend fun tls(host: String): TlsAnswer {
         if (!healthy) delay(400)
-        return TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
+        return TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400, firstSeenDays = 400)
     }
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
@@ -132,7 +132,7 @@ private class CancellingLookup : SiteLookup {
     }
     override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
     override suspend fun rdap(host: String) = RdapAnswer(400, "R", false, "old")
-    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400)
+    override suspend fun tls(host: String) = TlsAnswer("CA", "2020", false, "cert", certAgeDays = 400, firstSeenDays = 400)
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
         SafeBrowsingAnswer(false, "Safe Browsing not configured", skipped = true)

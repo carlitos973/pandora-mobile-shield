@@ -110,7 +110,9 @@ class ShieldRepository(private val context: Context) {
             val scanned = eng.scanText(text, kind)
             val links = com.squeezecoin.pandorashield.engine.Extractor.links(text)
             val xTarget = com.squeezecoin.pandorashield.engine.XUrl.find(text)
-            val verified = if (xTarget != null && kind != ScanKind.CA) {
+            val verified = if (localOnly) {
+                scanned
+            } else if (xTarget != null && kind != ScanKind.CA) {
                 xScanResult(text, eng, kind)
             } else if (links.isNotEmpty() && kind != ScanKind.CA) {
                 var worst: ScanResult? = null
@@ -119,7 +121,17 @@ class ShieldRepository(private val context: Context) {
                     val one = siteScanResult(report, link, null)
                     if (worst == null || gateRank(one.gate) > gateRank(worst!!.gate)) worst = one
                 }
-                worst ?: scanned
+                val linksWorst = worst ?: scanned
+                val addresses = com.squeezecoin.pandorashield.engine.Extractor.solanaAddresses(text)
+                if (addresses.isEmpty()) linksWorst
+                else {
+                    var combined = linksWorst
+                    addresses.forEach { mint ->
+                        val ca = eng.scanText(mint, ScanKind.CA)
+                        if (gateRank(ca.gate) > gateRank(combined.gate)) combined = ca
+                    }
+                    combined
+                }
             } else scanned
             val stored = store(verified, eng, sourceKind, dedupeKey, packageName, inputSource)
             bump(kind)
@@ -127,6 +139,27 @@ class ShieldRepository(private val context: Context) {
         }
 
     suspend fun receiptsSeen(dedupeKey: String): Boolean = db.receipts().byDedupe(dedupeKey) != null
+
+    suspend fun latestLinkReceipt(url: String): ReceiptEntity? =
+        db.receipts().all().firstOrNull { row ->
+            row.kind == "LINK" && (row.subject.contains(url) || row.reason.contains(url) || row.json.contains(url))
+        }
+
+    suspend fun debugReceipts(): String =
+        db.receipts().all().take(8).joinToString(" | ") { "${it.sourceKind}:${it.gate}:${it.subject}:${it.createdAt}" }
+
+    suspend fun latestNotifyReceipt(url: String, since: Long): ReceiptEntity? =
+        db.receipts().all().firstOrNull { row ->
+            row.createdAt + 5_000 >= since &&
+                row.sourceKind == "NOTIFY_LINK" &&
+                row.gate != "INCOMPLETE" &&
+                (
+                    row.subject.contains(url.trimEnd('/')) ||
+                        url.contains(row.subject.trimEnd('/')) ||
+                        row.reason.contains(com.squeezecoin.pandorashield.engine.Extractor.coalesceHost(url)) ||
+                        row.json.contains(com.squeezecoin.pandorashield.engine.Extractor.coalesceHost(url))
+                    )
+        }
 
     suspend fun storeLinkScan(
         result: ScanResult,
@@ -141,6 +174,9 @@ class ShieldRepository(private val context: Context) {
 
     private val liveLookup = com.squeezecoin.pandorashield.engine.LiveSiteLookup(context.filesDir)
 
+    var listsEnabled: Boolean
+        get() = liveLookup.listsEnabled
+        set(value) { liveLookup.listsEnabled = value }
     @Volatile var settingsSnapshot: ShieldSettings = ShieldSettings()
         private set
     @Volatile private var safeBrowsingKeySnapshot: String = ""
@@ -154,7 +190,37 @@ class ShieldRepository(private val context: Context) {
         safeBrowsingKey = { safeBrowsingKeySnapshot },
     )
 
-    suspend fun verifySite(url: String): com.squeezecoin.pandorashield.engine.SiteReport = siteEngine.verify(url)
+    suspend fun verifySite(url: String): com.squeezecoin.pandorashield.engine.SiteReport {
+        val hostGuess = com.squeezecoin.pandorashield.engine.Extractor.coalesceHost(url)
+        if (allowDomains().any { hostGuess == it || hostGuess.endsWith(".$it") }) {
+            return com.squeezecoin.pandorashield.engine.SiteReport(
+                url, url, hostGuess,
+                com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT,
+                listOf(com.squeezecoin.pandorashield.engine.SiteCheck("allow-list", true, "On your allow-list")),
+                listOf(url),
+                "On your allow-list",
+            )
+        }
+        val report = siteEngine.verify(url)
+        val host = report.host
+        val localHit = if (!listsEnabled) null else blockedDomains().firstOrNull { listed ->
+            host == listed || host.endsWith(".$listed")
+        }
+        if (localHit != null) {
+            return report.copy(
+                label = com.squeezecoin.pandorashield.engine.SiteLabel.SCAM_BLOCKED,
+                why = report.why + " · local blocklist $localHit",
+            )
+        }
+        val heuristic = com.squeezecoin.pandorashield.engine.DomainMatcher.heuristic(host)
+        if (heuristic != null && report.label == com.squeezecoin.pandorashield.engine.SiteLabel.NO_RED_FLAGS) {
+            return report.copy(
+                label = com.squeezecoin.pandorashield.engine.SiteLabel.SUSPICIOUS,
+                why = report.why + " · $heuristic",
+            )
+        }
+        return report
+    }
 
     suspend fun refreshScamFeeds() {
         (siteEngineLookup()).refreshFeeds()
@@ -305,7 +371,8 @@ class ShieldRepository(private val context: Context) {
             report.why.contains("retry queued") ||
             report.why.contains("list timeout") ||
             report.why.contains("feeds still loading") ||
-            report.why.contains("destination not resolved")
+            report.why.contains("destination not resolved") ||
+            report.why.contains("offline lookalike check")
 
     suspend fun retryUnverifiedNow() = withContext(Dispatchers.IO) {
         if (!liveLookup.feedsNonEmpty()) return@withContext
@@ -336,7 +403,7 @@ class ShieldRepository(private val context: Context) {
             result.headline,
             result.gate.name,
         )
-        val (json, _) = eng.receiptFor(result.copy(reason = cleanedReason))
+        val (json, _) = eng.receiptFor(result.copy(reason = cleanedReason), receiptId = receiptId)
         json.put("source_kind", "NOTIFY_LINK")
         json.put("package_name", packageName)
         json.put("reason", cleanedReason)
@@ -387,29 +454,25 @@ class ShieldRepository(private val context: Context) {
             flags = emptyList(),
         )
         val applied = com.squeezecoin.pandorashield.engine.LinkRisk.apply(base, link, sender)
-        val telegramLogin = report.why.contains("Official Telegram login URL")
         val gate = when {
-            report.label == com.squeezecoin.pandorashield.engine.SiteLabel.SCAM_BLOCKED -> report.gate()
-            telegramLogin && report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT ->
-                com.squeezecoin.pandorashield.engine.GateVerdict.PASS
-            report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT &&
-                applied.gate != com.squeezecoin.pandorashield.engine.GateVerdict.PASS ->
-                com.squeezecoin.pandorashield.engine.GateVerdict.HOLD
-            applied.gate == com.squeezecoin.pandorashield.engine.GateVerdict.HOLD &&
-                report.gate() != com.squeezecoin.pandorashield.engine.GateVerdict.BLOCK ->
+            report.gate() == com.squeezecoin.pandorashield.engine.GateVerdict.BLOCK ||
+                applied.gate == com.squeezecoin.pandorashield.engine.GateVerdict.BLOCK ->
+                com.squeezecoin.pandorashield.engine.GateVerdict.BLOCK
+            report.gate() == com.squeezecoin.pandorashield.engine.GateVerdict.HOLD ||
+                applied.gate == com.squeezecoin.pandorashield.engine.GateVerdict.HOLD ->
                 com.squeezecoin.pandorashield.engine.GateVerdict.HOLD
             else -> report.gate()
         }
-        val headline = when {
-            telegramLogin && report.label == com.squeezecoin.pandorashield.engine.SiteLabel.LEGIT -> "Legit"
-            gate == com.squeezecoin.pandorashield.engine.GateVerdict.HOLD &&
-                report.gate() != com.squeezecoin.pandorashield.engine.GateVerdict.HOLD &&
-                report.gate() != com.squeezecoin.pandorashield.engine.GateVerdict.BLOCK -> "Suspicious"
+        val headline = when (gate) {
+            com.squeezecoin.pandorashield.engine.GateVerdict.BLOCK -> "Scam blocked"
+            com.squeezecoin.pandorashield.engine.GateVerdict.HOLD ->
+                if (report.gate() == com.squeezecoin.pandorashield.engine.GateVerdict.HOLD) report.headline() else "Suspicious"
             else -> report.headline()
         }
         return applied.copy(
             gate = gate,
             headline = headline,
+            pandoraVerdict = com.squeezecoin.pandorashield.engine.VerdictMapper.pandoraFromGate(gate),
             subject = link.url,
             reason = "WHY: ${report.why.ifBlank { report.receiptText() }} · " + applied.reason + " · " + report.receiptText(),
         )
@@ -442,9 +505,9 @@ class ShieldRepository(private val context: Context) {
         val result = com.squeezecoin.pandorashield.engine.ScanResult(
             kind = ScanKind.LINK,
             subject = title?.takeIf { it.isNotBlank() } ?: packageName,
-            gate = com.squeezecoin.pandorashield.engine.GateVerdict.PASS,
-            headline = "Notification scanned",
-            pandoraVerdict = "CLEAN",
+            gate = com.squeezecoin.pandorashield.engine.GateVerdict.INCOMPLETE,
+            headline = "Not verified yet",
+            pandoraVerdict = "INSUFFICIENT EVIDENCE",
             reason = "App $packageName · sender ${title ?: "unknown"} · links ${links.ifEmpty { listOf("none") }.joinToString()} · $verdict",
             nextStep = "No action.",
             flags = emptyList(),
@@ -538,7 +601,7 @@ class ShieldRepository(private val context: Context) {
     suspend fun updateCall(receiptId: String, result: ScanResult, packageName: String?): ReceiptEntity? = withContext(Dispatchers.IO) {
         val existing = db.receipts().byId(receiptId) ?: return@withContext null
         val eng = localEngine()
-        val (json, _) = eng.receiptFor(result)
+        val (json, _) = eng.receiptFor(result, receiptId = receiptId)
         json.put("source_kind", existing.sourceKind)
         json.put("flagged", result.gate.name == "HOLD" || result.gate.name == "BLOCK")
         if (!packageName.isNullOrBlank()) json.put("package_name", packageName)
@@ -655,7 +718,7 @@ class ShieldRepository(private val context: Context) {
         val (json, hash) = eng.receiptFor(result)
         json.put("source_kind", sourceKind)
         if (sessionId != null) json.put("session_id", sessionId)
-        json.put("ring_started_at", createdAt)
+        if (result.kind == ScanKind.CALL) json.put("ring_started_at", createdAt)
         json.put("flagged", result.gate.name == "HOLD" || result.gate.name == "BLOCK")
         if (!inputSource.isNullOrBlank()) com.squeezecoin.pandorashield.engine.ReceiptInputSource.stamp(json, inputSource)
         if (!packageName.isNullOrBlank()) json.put("package_name", packageName)

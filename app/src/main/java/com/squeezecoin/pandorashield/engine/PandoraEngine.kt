@@ -57,8 +57,8 @@ class PandoraEngine(
                 flags += Flag("red", "blocked_domain", reason, "local")
             }
             else -> {
-                gate = GateVerdict.PASS
-                reason = "No scam or drainer rule matched this domain."
+                gate = GateVerdict.INCOMPLETE
+                reason = "No local rule matched. Live checks did not run."
                 flags += Flag("ok", "domain_clear", reason, "local")
             }
         }
@@ -206,15 +206,16 @@ class PandoraEngine(
         )
     }
 
-    fun receiptFor(result: ScanResult, now: Instant = Instant.now()): Pair<JSONObject, String> {
-        val id = "PBM-" + UUID.randomUUID().toString().replace("-", "").take(12).uppercase()
+    fun receiptFor(result: ScanResult, now: Instant = Instant.now(), receiptId: String? = null): Pair<JSONObject, String> {
+        val id = receiptId?.takeIf { it.isNotBlank() }
+            ?: ("PBM-" + UUID.randomUUID().toString().replace("-", "").take(12).uppercase())
         val checked = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").withZone(ZoneOffset.UTC).format(now)
         val layers = JSONObject()
             .put("dns", if (result.kind == ScanKind.DNS) "ran" else "idle")
             .put("link", if (result.kind == ScanKind.LINK) "ran" else "idle")
             .put("call", if (result.kind == ScanKind.CALL) "ran" else "idle")
-            .put("ca", if (result.kind == ScanKind.CA || result.kind == ScanKind.SHARE || result.kind == ScanKind.CLIPBOARD) "ran" else "idle")
-            .put("local_blocklist", "ran")
+            .put("ca", if (result.kind == ScanKind.CA || result.vitals != null) "ran" else "idle")
+            .put("local_blocklist", if (result.kind == ScanKind.LINK) "idle" else "ran")
             .put("vitals", result.vitals?.source ?: "not run")
             .put("pandora_engine", result.engine?.source ?: "not run")
         val signals = JSONArray()

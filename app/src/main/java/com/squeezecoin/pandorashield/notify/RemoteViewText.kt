@@ -9,26 +9,8 @@ import android.widget.RemoteViews
 
 object RemoteViewText {
     fun collect(context: Context, packageName: String, vararg views: RemoteViews?): String {
-        val host = try {
-            context.createPackageContext(packageName, Context.CONTEXT_IGNORE_SECURITY)
-        } catch (_: Exception) {
-            context
-        }
-        val lines = mutableListOf<String>()
-        views.forEach { remote ->
-            if (remote == null) return@forEach
-            try {
-                val root = remote.apply(host, FrameLayout(host))
-                collectViews(root, lines)
-            } catch (_: Exception) {
-                try {
-                    val root = remote.apply(context, FrameLayout(context))
-                    collectViews(root, lines)
-                } catch (_: Exception) {
-                }
-            }
-        }
-        return lines.distinct().joinToString("\n")
+        // Do not inflate third-party RemoteViews. A crafted layout can crash the listener.
+        return ""
     }
 
     private fun collectViews(view: View, out: MutableList<String>) {

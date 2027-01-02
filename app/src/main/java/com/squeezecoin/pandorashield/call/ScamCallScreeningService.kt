@@ -12,6 +12,10 @@ import kotlinx.coroutines.launch
 
 class ScamCallScreeningService : CallScreeningService() {
     override fun onScreenCall(callDetails: Call.Details) {
+        if (callDetails.callDirection != Call.Details.DIRECTION_INCOMING) {
+            respondToCall(callDetails, CallResponse.Builder().build())
+            return
+        }
         CallStateWatcher.start(this)
         val number = CellularScreening.numberFromHandle(callDetails.handle?.schemeSpecificPart)
         val verification = if (Build.VERSION.SDK_INT >= 30) {

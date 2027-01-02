@@ -115,6 +115,9 @@ object CallHistoryRepair {
             json.put("gate", row.gate)
             json.put("headline", row.headline)
             json.put("subject", row.subject)
+            json.put("verdict", row.pandoraVerdict)
+            json.put("flagged", row.flagged)
+            json.put("receipt_id", row.receiptId)
             val hash = com.squeezecoin.pandorashield.engine.ReceiptCanonical.hashReceipt(json)
             row.copy(json = json.toString(), hash = hash)
         } catch (_: Exception) {

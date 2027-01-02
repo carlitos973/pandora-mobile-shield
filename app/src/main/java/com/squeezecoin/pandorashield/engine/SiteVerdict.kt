@@ -33,7 +33,12 @@ data class TlsAnswer(
     val firstSeenDays: Int? = null,
 )
 data class ListAnswer(val hit: String?, val checked: Boolean, val detail: String)
-data class SafeBrowsingAnswer(val hit: Boolean, val detail: String, val skipped: Boolean = false)
+data class SafeBrowsingAnswer(
+    val hit: Boolean,
+    val detail: String,
+    val skipped: Boolean = false,
+    val failed: Boolean = false,
+)
 
 data class SiteReport(
     val url: String,
@@ -131,7 +136,7 @@ class SiteVerdictEngine(
     fun cached(host: String): SiteReport? {
         val key = if (host.contains("://") || host.contains('/')) Extractor.verdictKey(host) else Extractor.coalesceHost(host)
         if (Extractor.isRedirectorHost(Extractor.coalesceHost(host)) && !host.contains('/')) return null
-        val hit = cache[key] ?: return null
+        val hit = cache[key] ?: cache.entries.firstOrNull { Extractor.coalesceHost(it.value.second.url) == Extractor.coalesceHost(host) }?.value ?: return null
         val ttl = if (Extractor.isRedirectorHost(Extractor.coalesceHost(host))) SHORTENER_CACHE_MS else CACHE_MS
         if (nowMs() - hit.first >= ttl) return null
         return hit.second
@@ -143,8 +148,10 @@ class SiteVerdictEngine(
         val ttl = if (Extractor.isRedirectorHost(host)) SHORTENER_CACHE_MS else CACHE_MS
         val cached = cache[key]
         if (cached != null && nowMs() - cached.first < ttl) {
-            val sameUrl = !Extractor.isRedirectorHost(host) || Extractor.coalesceUrl(cached.second.url) == Extractor.coalesceUrl(url)
-            val stale = lookup.feedsReady() && (
+            val sameUrl = Extractor.coalesceUrl(cached.second.url) == Extractor.coalesceUrl(url)
+            val clearTtl = cached.second.label == SiteLabel.NO_RED_FLAGS || cached.second.label == SiteLabel.LEGIT
+            val clearExpired = clearTtl && nowMs() - cached.first >= CLEAR_CACHE_MS
+            val stale = clearExpired || lookup.feedsReady() && (
                 cached.second.label == SiteLabel.NOT_VERIFIED ||
                     cached.second.why.contains("feeds loading") ||
                     cached.second.why.contains("retry queued") ||
@@ -232,7 +239,7 @@ class SiteVerdictEngine(
                     listDeferred.await()
                     val finalUrl = partial.redirects?.finalUrl?.ifBlank { startUrl } ?: startUrl
                     val host = Extractor.coalesceHost(finalUrl).ifBlank { startHost }
-                    if (host != startHost && Extractor.isRedirectorHost(startHost)) {
+                    if (host != startHost) {
                         partial.dns = timed("DNS", host, dnsTimeoutMs) { lookup.dns(host) }.also { partial.dns = it }
                         partial.rdap = timed("RDAP", host, rdapTimeoutMs) { lookup.rdap(host) }.also { partial.rdap = it }
                         partial.tls = timed("TLS", host, tlsTimeoutMs) { lookup.tls(host) }.also { partial.tls = it }
@@ -263,11 +270,33 @@ class SiteVerdictEngine(
         val pageHtml = page?.text.orEmpty()
         val pageFailed = page == null || (page.failed && !page.skipped)
         val walletPage = page != null && !page.failed && !page.skipped && PageClaim.walletDrainPage(pageHtml, host, lookalikeOf)
-        val claimHost = CLAIM_HOST.containsMatchIn(host) || CLAIM_HOST.containsMatchIn(startHost)
+        val emptyShell = page != null && !page.failed && !page.skipped && page.text.isNotBlank() && page.title.isBlank() && PageClaim.bodyText(pageHtml).length < 40
+        val titleHost = page?.title?.let { title ->
+            Regex("""(?i)\b([a-z0-9-]+\.(?:com|org|net|io|app))\b""").find(title)?.groupValues?.get(1)?.lowercase()
+        }
+        val titleMismatch = titleHost != null && host != titleHost && !host.endsWith(".$titleHost") && PublicSuffix.registrableDomain(host) != titleHost
+        val titleBrand = page?.title.orEmpty().lowercase()
+        val brandInTitle = listOf("pubg", "steam", "paypal", "roblox", "garena").firstOrNull { brand ->
+            titleBrand.contains(brand) && !host.contains(brand)
+        }
+        val officialHost = OfficialBrands.official(host) || SiteAllowlist.matches(host)
+        val claimHost = !officialHost && (
+            CLAIM_HOST.containsMatchIn(host) || CLAIM_HOST.containsMatchIn(startHost) ||
+                PATH_BRAND.containsMatchIn(startUrl) || PATH_BRAND.containsMatchIn(finalUrl)
+            )
         val ageUnknown = rdap.failed || rdap.ageDays == null
         val certAgeUnknown = !tls.failed && tls.certAgeDays == null && tls.firstSeenDays == null
-        val certYoung = (tls.certAgeDays != null && tls.certAgeDays < 7) || (tls.firstSeenDays != null && tls.firstSeenDays < 7)
+        // Certificate issue date is not a warning. Official sites rotate certificates within days.
+        // A young first appearance in certificate-transparency logs is the age signal.
+        val certYoung = !officialHost && tls.firstSeenDays != null && tls.firstSeenDays < 7
+        val suspectedPhish = page != null && PageClaim.suspectedPhishing(pageHtml)
+        val allowlisted = SiteAllowlist.matches(host) && (
+            startHost == host || SiteAllowlist.matches(startHost) || Extractor.isRedirectorHost(startHost)
+            )
         val sharedHost = SharedHosts.matches(host) || SharedHosts.matches(startHost)
+        val startTrusted = OfficialBrands.official(startHost) || SiteAllowlist.matches(startHost) || Extractor.isRedirectorHost(startHost)
+        val landedOnTrusted = host != startHost && (OfficialBrands.official(host) || SiteAllowlist.matches(host))
+        val bounceToTrusted = landedOnTrusted && !startTrusted
         val redirector = isRedirector(startUrl)
         val destinationOpen = redirector && host == startHost
         val telegramLogin = isTelegramLogin(startUrl)
@@ -285,7 +314,7 @@ class SiteVerdictEngine(
                 else -> page?.detail ?: "page skipped"
             }),
             SiteCheck("lists", lists.checked && lists.hit == null, lists.detail),
-            SiteCheck("Safe Browsing", safe.skipped || !safe.hit, safe.detail),
+            SiteCheck("Safe Browsing", !safe.failed && (safe.skipped || !safe.hit), safe.detail),
         )
         if (redirector) {
             checks += SiteCheck(
@@ -295,22 +324,29 @@ class SiteVerdictEngine(
             )
         }
         val networkAllFailed = dns.failed && redirects.failed && rdap.failed && tls.failed
-        val allowlisted = SiteAllowlist.matches(host)
-        val young = rdap.ageDays != null && rdap.ageDays < 30
+        // allowlisted is computed above from both the start host and the final host
+        val young = rdap.ageDays != null && rdap.ageDays < 90
         val veryYoung = rdap.ageDays != null && rdap.ageDays < 7
+        val ctUnknown = !officialHost && !tls.failed && tls.firstSeenDays == null && (ageUnknown || young)
         val badRedirect = redirects.chain.size > 5 || redirects.detail.contains("more than 5 redirects")
-        val listHit = lists.hit != null || safe.hit
+        val officialEarly = OfficialBrands.official(host) || OfficialBrands.official(startHost)
+        val trustedHost = officialEarly || SiteAllowlist.matches(host) || SiteAllowlist.matches(startHost)
+        val listHit = (lists.hit != null && !trustedHost) || safe.hit
         val tlsAnomaly = !networkAllFailed && tls.failed && !tls.detail.contains("timeout", ignoreCase = true) && partial.tls != null
         val dnsUnknown = dns.failed && !dns.nxdomain
         val tlsUnknown = partial.tls == null || tls.detail.contains("timeout", ignoreCase = true)
-        val official = OfficialBrands.official(host) || SiteAllowlist.matches(host)
+        val official = officialHost
         // A failed age lookup is never treated as clean. Official domains still need a known age.
         val judged = when {
-            listHit -> SiteLabel.SCAM_BLOCKED
-            walletPage || (lookalikeOf != null && veryYoung) -> SiteLabel.SCAM_BLOCKED
+            suspectedPhish || listHit -> SiteLabel.SCAM_BLOCKED
+            (walletPage && (lookalikeOf != null || veryYoung || claimHost)) || (lookalikeOf != null && veryYoung) -> SiteLabel.SCAM_BLOCKED
+            walletPage && !trustedHost -> SiteLabel.SUSPICIOUS
             lookalikeOf != null && young -> SiteLabel.SCAM_BLOCKED
-            lookalikeOf != null || young || certYoung || claimHost || badRedirect || dns.nxdomain || tlsAnomaly || punycode || sharedHost -> SiteLabel.SUSPICIOUS
-            ageUnknown || certAgeUnknown || pageFailed || !lists.checked || dns.failed || tls.failed || redirects.failed || dnsUnknown || tlsUnknown || networkAllFailed -> SiteLabel.SUSPICIOUS
+            lookalikeOf != null && young -> SiteLabel.SCAM_BLOCKED
+            lookalikeOf != null && pageFailed -> SiteLabel.SCAM_BLOCKED
+            lookalikeOf != null || young || certYoung || claimHost || badRedirect || dns.nxdomain || tlsAnomaly || punycode || sharedHost || bounceToTrusted || titleMismatch || brandInTitle != null -> SiteLabel.SUSPICIOUS
+            !lists.checked || (!trustedHost && (ageUnknown || certAgeUnknown || ctUnknown || pageFailed || emptyShell || dns.failed || tls.failed || redirects.failed || dnsUnknown || tlsUnknown || networkAllFailed || safe.failed)) -> SiteLabel.SUSPICIOUS
+            officialEarly && (ageUnknown || dns.failed || tls.failed) -> SiteLabel.SUSPICIOUS
             destinationOpen -> SiteLabel.SUSPICIOUS
             (allowlisted || official) && dns.resolved && !tls.failed -> SiteLabel.LEGIT
             dns.resolved && !tls.failed -> SiteLabel.NO_RED_FLAGS
@@ -319,7 +355,11 @@ class SiteVerdictEngine(
         val label = judged
         val why = buildString {
             append(whyLine(label, rdap, lists, dns, tls, lookalikeOf, allowlisted, redirector, destinationOpen || expansionFailed, telegramLogin, punycode, badRedirect))
-            if (certYoung) append(" · cert issued under 7 days")
+            if (certYoung) append(" · certificate transparency first seen under 7 days")
+            if (ctUnknown) append(" · certificate transparency first seen unknown")
+            if (bounceToTrusted) append(" · redirected to a trusted host from $startHost")
+            if (titleMismatch) append(" · page title names $titleHost")
+            if (brandInTitle != null) append(" · page title claims $brandInTitle")
             if (certAgeUnknown) append(" · cert age unknown")
             if (sharedHost) append(" · shared host, tenant age unknown")
             if (walletPage) append(" · wallet-connect claim page")
@@ -456,7 +496,7 @@ class SiteVerdictEngine(
         val host = Extractor.coalesceHost(url)
         if (host != "t.me" && host != "telegram.me") return false
         val path = url.substringAfter(host, "").substringBefore('?').trimStart('/')
-        return path.startsWith("login")
+        return Regex("""^login/[0-9]{5,}$""").matches(path)
     }
 
     private class PartialChecks {
@@ -481,9 +521,11 @@ class SiteVerdictEngine(
     )
 
     companion object {
-        private val CLAIM_HOST = Regex("airdrop|checker|claim|allocation|eligibility|rewards|genesis|wallet-connect|connect-wallet")
+        private val CLAIM_HOST = Regex("airdrop|checker|claim|allocation|eligibility|rewards|genesis|wallet-connect|connect-wallet|login|signin|verify|remboursement|secure-login")
+        private val PATH_BRAND = Regex("(?i)/(dhl|steam|paypal|roblox|garena|pubg|apple|microsoft|trustwallet|metamask|coinbase)(/|$)")
         const val RULESET_VERSION = "2027-01-02.2"
         const val CACHE_MS = 24 * 60 * 60 * 1000L
+        const val CLEAR_CACHE_MS = 60 * 60 * 1000L
         const val SHORTENER_CACHE_MS = 15 * 60 * 1000L
 
         fun unverifiedReport(url: String): SiteReport {

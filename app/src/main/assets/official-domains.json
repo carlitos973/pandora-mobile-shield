@@ -5,8 +5,13 @@
     {
       "brand": "Teneo",
       "token": "teneo",
-      "official": ["teneo-protocol.ai", "teneo.pro"],
-      "handles": ["teneo_protocol"],
+      "official": [
+        "teneo-protocol.ai",
+        "teneo.pro"
+      ],
+      "handles": [
+        "teneo_protocol"
+      ],
       "denials": [
         {
           "statement": "There is no Teneo airdrop checker, eligibility checker or points checker. If someone offers you one, it is a scam.",
@@ -15,31 +20,314 @@
       ],
       "source": "https://x.com/teneo_protocol/status/2138254352716292525"
     },
-    {"brand": "Coinbase", "token": "coinbase", "official": ["coinbase.com"], "handles": ["coinbase"], "source": "https://www.coinbase.com"},
-    {"brand": "Phantom", "token": "phantom", "official": ["phantom.app"], "handles": ["phantom"], "source": "https://phantom.app"},
-    {"brand": "Solflare", "token": "solflare", "official": ["solflare.com"], "handles": ["solflare"], "source": "https://www.solflare.com"},
-    {"brand": "Jupiter", "token": "jupiter", "official": ["jup.ag"], "handles": ["JupiterExchange"], "source": "https://jup.ag"},
-    {"brand": "Meteora", "token": "meteora", "official": ["meteora.ag"], "handles": ["MeteoraAG"], "source": "https://www.meteora.ag"},
-    {"brand": "MetaMask", "token": "metamask", "official": ["metamask.io"], "handles": ["MetaMask"], "source": "https://metamask.io"},
-    {"brand": "Uniswap", "token": "uniswap", "official": ["uniswap.org"], "handles": ["Uniswap"], "source": "https://uniswap.org"},
-    {"brand": "Binance", "token": "binance", "official": ["binance.com"], "handles": ["binance"], "source": "https://www.binance.com"},
-    {"brand": "BingX", "token": "bingx", "official": ["bingx.com"], "handles": ["BingXOfficial"], "source": "https://bingx.com"},
-    {"brand": "OKX", "token": "okx", "official": ["okx.com"], "handles": ["okx"], "source": "https://www.okx.com"},
-    {"brand": "Bybit", "token": "bybit", "official": ["bybit.com"], "handles": ["Bybit_Official"], "source": "https://www.bybit.com"},
-    {"brand": "Kraken", "token": "kraken", "official": ["kraken.com"], "handles": ["krakenfx"], "source": "https://www.kraken.com"},
-    {"brand": "Raydium", "token": "raydium", "official": ["raydium.io"], "handles": ["RaydiumProtocol"], "source": "https://raydium.io"},
-    {"brand": "Pump.fun", "token": "pumpfun", "official": ["pump.fun"], "handles": ["pumpdotfun"], "source": "https://pump.fun"},
-    {"brand": "Magic Eden", "token": "magiceden", "official": ["magiceden.io"], "handles": ["MagicEden"], "source": "https://magiceden.io"},
-    {"brand": "Tensor", "token": "tensor", "official": ["tensor.trade"], "handles": ["tensor_hq"], "source": "https://www.tensor.trade"},
-    {"brand": "Ledger", "token": "ledger", "official": ["ledger.com"], "handles": ["Ledger"], "source": "https://www.ledger.com"},
-    {"brand": "Trezor", "token": "trezor", "official": ["trezor.io"], "handles": ["Trezor"], "source": "https://trezor.io"},
-    {"brand": "Trust Wallet", "token": "trustwallet", "official": ["trustwallet.com"], "handles": ["TrustWallet"], "source": "https://trustwallet.com"},
-    {"brand": "Base", "token": "base", "official": ["base.org"], "handles": ["base"], "source": "https://www.base.org"},
-    {"brand": "Solana", "token": "solana", "official": ["solana.com"], "handles": ["solana"], "source": "https://solana.com"},
-    {"brand": "Ethereum", "token": "ethereum", "official": ["ethereum.org"], "handles": ["ethereum"], "source": "https://ethereum.org"},
-    {"brand": "Arbitrum", "token": "arbitrum", "official": ["arbitrum.io"], "handles": ["arbitrum"], "source": "https://arbitrum.io"},
-    {"brand": "OpenSea", "token": "opensea", "official": ["opensea.io"], "handles": ["opensea"], "source": "https://opensea.io"},
-    {"brand": "LayerZero", "token": "layerzero", "official": ["layerzero.network"], "handles": ["LayerZero_Core"], "source": "https://layerzero.network"},
-    {"brand": "Relay", "token": "relay", "official": ["relay.link"], "handles": ["relayprotocol"], "source": "https://relay.link"}
+    {
+      "brand": "Coinbase",
+      "token": "coinbase",
+      "official": [
+        "coinbase.com"
+      ],
+      "handles": [
+        "coinbase",
+        "CoinbaseSupport",
+        "CoinbaseWallet"
+      ],
+      "source": "https://www.coinbase.com"
+    },
+    {
+      "brand": "Phantom",
+      "token": "phantom",
+      "official": [
+        "phantom.app",
+        "phantom.com"
+      ],
+      "handles": [
+        "phantom",
+        "phantom__UK"
+      ],
+      "source": "https://phantom.com"
+    },
+    {
+      "brand": "Solflare",
+      "token": "solflare",
+      "official": [
+        "solflare.com"
+      ],
+      "handles": [
+        "solflare"
+      ],
+      "source": "https://www.solflare.com"
+    },
+    {
+      "brand": "Jupiter",
+      "token": "jupiter",
+      "official": [
+        "jup.ag"
+      ],
+      "handles": [
+        "JupiterExchange"
+      ],
+      "source": "https://jup.ag"
+    },
+    {
+      "brand": "Meteora",
+      "token": "meteora",
+      "official": [
+        "meteora.ag"
+      ],
+      "handles": [
+        "MeteoraAG"
+      ],
+      "source": "https://www.meteora.ag"
+    },
+    {
+      "brand": "MetaMask",
+      "token": "metamask",
+      "official": [
+        "metamask.io",
+        "metamask.com"
+      ],
+      "handles": [
+        "MetaMask",
+        "MetaMaskSupport"
+      ],
+      "source": "https://metamask.io"
+    },
+    {
+      "brand": "Uniswap",
+      "token": "uniswap",
+      "official": [
+        "uniswap.org"
+      ],
+      "handles": [
+        "Uniswap"
+      ],
+      "source": "https://uniswap.org"
+    },
+    {
+      "brand": "Binance",
+      "token": "binance",
+      "official": [
+        "binance.com"
+      ],
+      "handles": [
+        "binance"
+      ],
+      "source": "https://www.binance.com"
+    },
+    {
+      "brand": "BingX",
+      "token": "bingx",
+      "official": [
+        "bingx.com"
+      ],
+      "handles": [
+        "BingXOfficial"
+      ],
+      "source": "https://bingx.com"
+    },
+    {
+      "brand": "OKX",
+      "token": "okx",
+      "official": [
+        "okx.com"
+      ],
+      "handles": [
+        "okx"
+      ],
+      "source": "https://www.okx.com"
+    },
+    {
+      "brand": "Bybit",
+      "token": "bybit",
+      "official": [
+        "bybit.com"
+      ],
+      "handles": [
+        "Bybit_Official"
+      ],
+      "source": "https://www.bybit.com"
+    },
+    {
+      "brand": "Kraken",
+      "token": "kraken",
+      "official": [
+        "kraken.com"
+      ],
+      "handles": [
+        "krakenfx",
+        "krakensupport"
+      ],
+      "source": "https://www.kraken.com"
+    },
+    {
+      "brand": "Raydium",
+      "token": "raydium",
+      "official": [
+        "raydium.io"
+      ],
+      "handles": [
+        "RaydiumProtocol"
+      ],
+      "source": "https://raydium.io"
+    },
+    {
+      "brand": "Pump.fun",
+      "token": "pumpfun",
+      "official": [
+        "pump.fun"
+      ],
+      "handles": [
+        "pumpdotfun"
+      ],
+      "source": "https://pump.fun"
+    },
+    {
+      "brand": "Magic Eden",
+      "token": "magiceden",
+      "official": [
+        "magiceden.io"
+      ],
+      "handles": [
+        "MagicEden"
+      ],
+      "source": "https://magiceden.io"
+    },
+    {
+      "brand": "Tensor",
+      "token": "tensor",
+      "official": [
+        "tensor.trade"
+      ],
+      "handles": [
+        "tensor_hq"
+      ],
+      "source": "https://www.tensor.trade"
+    },
+    {
+      "brand": "Ledger",
+      "token": "ledger",
+      "official": [
+        "ledger.com"
+      ],
+      "handles": [
+        "Ledger",
+        "Ledger_Support"
+      ],
+      "source": "https://www.ledger.com"
+    },
+    {
+      "brand": "Trezor",
+      "token": "trezor",
+      "official": [
+        "trezor.io"
+      ],
+      "handles": [
+        "Trezor"
+      ],
+      "source": "https://trezor.io"
+    },
+    {
+      "brand": "Trust Wallet",
+      "token": "trustwallet",
+      "official": [
+        "trustwallet.com"
+      ],
+      "handles": [
+        "TrustWallet"
+      ],
+      "source": "https://trustwallet.com"
+    },
+    {
+      "brand": "Base",
+      "token": "base",
+      "official": [
+        "base.org",
+        "base.app"
+      ],
+      "handles": [
+        "base",
+        "CoinbaseWallet"
+      ],
+      "source": "https://www.base.org"
+    },
+    {
+      "brand": "Solana",
+      "token": "solana",
+      "official": [
+        "solana.com"
+      ],
+      "handles": [
+        "solana"
+      ],
+      "source": "https://solana.com"
+    },
+    {
+      "brand": "Ethereum",
+      "token": "ethereum",
+      "official": [
+        "ethereum.org"
+      ],
+      "handles": [
+        "ethereum"
+      ],
+      "source": "https://ethereum.org"
+    },
+    {
+      "brand": "Arbitrum",
+      "token": "arbitrum",
+      "official": [
+        "arbitrum.io"
+      ],
+      "handles": [
+        "arbitrum"
+      ],
+      "source": "https://arbitrum.io"
+    },
+    {
+      "brand": "OpenSea",
+      "token": "opensea",
+      "official": [
+        "opensea.io"
+      ],
+      "handles": [
+        "opensea"
+      ],
+      "source": "https://opensea.io"
+    },
+    {
+      "brand": "LayerZero",
+      "token": "layerzero",
+      "official": [
+        "layerzero.network"
+      ],
+      "handles": [
+        "LayerZero_Core"
+      ],
+      "source": "https://layerzero.network"
+    },
+    {
+      "brand": "Relay",
+      "token": "relay",
+      "official": [
+        "relay.link"
+      ],
+      "handles": [
+        "relayprotocol"
+      ],
+      "source": "https://relay.link"
+    },
+    {
+      "brand": "1inch",
+      "token": "1inch",
+      "official": [
+        "1inch.io",
+        "1inch.com",
+        "app.1inch.io"
+      ],
+      "handles": [
+        "1inch"
+      ],
+      "source": "https://1inch.io"
+    }
   ]
 }

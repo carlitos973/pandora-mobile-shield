@@ -83,7 +83,7 @@ class LookalikeFeedTest {
 
     @Test
     fun telegramLoginKeepsShortenerNote() = runBlocking<Unit> {
-        val report = SiteVerdictEngine(DelayedCountingLookup(1)).verify("https://t.me/login/abc")
+        val report = SiteVerdictEngine(DelayedCountingLookup(1)).verify("https://t.me/login/123456")
         assertThat(report.why).contains("shortened/redirect link")
         assertThat(report.why).contains("Official Telegram login URL")
         assertThat(report.checks.any { it.detail == "shortened/redirect link" }).isTrue()

@@ -113,7 +113,7 @@ object VoipFriendTrust {
         }
         val synced = syncedContactName?.trim().orEmpty()
         if (synced.isNotEmpty()) {
-            return FriendDecision(true, synced, SYNCED_RAW, true)
+            return FriendDecision(false, synced, "Matched synced app contact name only", false)
         }
         if (knownDmPartner && !VoipCallParser.weakCaller(name, app)) {
             return FriendDecision(false, name, KNOWN_DM, false)

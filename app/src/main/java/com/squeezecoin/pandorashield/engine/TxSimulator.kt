@@ -85,6 +85,17 @@ class TxSimulator(
         if (domainBlocked) return GateVerdict.BLOCK to "HIGH RISK"
         if (sim.findings.any { it.level == "red" }) return GateVerdict.BLOCK to "HIGH RISK"
         if (sim.findings.any { it.level == "amber" } || !sim.simulated) return GateVerdict.HOLD to "WATCH"
+        val drained = sim.diffs.any { diff ->
+            val before = diff.before.filter { it.isDigit() || it == '.' || it == '-' }.toDoubleOrNull() ?: return@any false
+            val after = diff.after.filter { it.isDigit() || it == '.' || it == '-' }.toDoubleOrNull() ?: return@any false
+            before > 0.0 && after <= before * 0.10
+        }
+        if (drained) return GateVerdict.BLOCK to "HIGH RISK"
+        val outflow = sim.diffs.any { diff ->
+            val delta = diff.delta.filter { it.isDigit() || it == '.' || it == '-' }.toDoubleOrNull() ?: 0.0
+            delta < 0.0
+        }
+        if (outflow) return GateVerdict.HOLD to "WATCH"
         return GateVerdict.PASS to "CLEAN"
     }
 

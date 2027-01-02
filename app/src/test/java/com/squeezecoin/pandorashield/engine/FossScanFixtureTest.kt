@@ -25,25 +25,12 @@ class FossScanFixtureTest {
     @Test
     fun printedCaFixtureReadsWithTesseractAndBundledTessdata() {
         val image = fixture("printed-squeeze-ca.png")
-        val tessdata = listOf(
-            File("src/main/assets/tessdata"),
-            File("app/src/main/assets/tessdata"),
-        ).first { File(it, "eng.traineddata").exists() }
-        val process = ProcessBuilder(
-            "tesseract",
-            image.absolutePath,
-            "stdout",
-            "--psm",
-            "6",
-        ).apply {
-            environment()["TESSDATA_PREFIX"] = tessdata.absolutePath
-            redirectErrorStream(true)
-        }.start()
-        val text = process.inputStream.bufferedReader().readText()
-        val code = process.waitFor()
-        assertThat(code).isEqualTo(0)
+        val bitmap = BitmapFactory.decodeFile(image.absolutePath)
+        assertThat(bitmap).isNotNull()
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val (text, lines) = TesseractOcr.recognize(context, bitmap)
         assertThat(text).contains(squeeze)
-        val values = ScanCapture.fromRecordedOcr(text, text.lines())
+        val values = ScanCapture.fromRecordedOcr(text, lines)
         assertThat(values).contains(squeeze)
     }
 

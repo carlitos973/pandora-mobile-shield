@@ -136,6 +136,7 @@ class XScanner(
             flags.isNotEmpty() -> GateVerdict.HOLD
             worstLink?.gate == GateVerdict.HOLD || worstCa?.gate == GateVerdict.HOLD -> GateVerdict.HOLD
             worstLink?.gate == GateVerdict.INCOMPLETE -> GateVerdict.HOLD
+            official == null && offersClaim -> GateVerdict.HOLD
             official != null -> GateVerdict.PASS
             linkVerdicts.isEmpty() && caVerdicts.isEmpty() && flags.isEmpty() -> GateVerdict.CLEAR
             else -> GateVerdict.CLEAR
@@ -153,6 +154,7 @@ class XScanner(
                 append(" · ").append(denial.url)
             }
             if (replyPush) append(" · reply under an official post pushes a claim link")
+            if (official == null && offersClaim) append(" · non-official account offers a claim or checker")
             if (official != null) append(" · official @").append(post.author.handle)
             flags.forEach { append(" · ").append(it) }
             imageFailures.forEach { append(" · ").append(it) }

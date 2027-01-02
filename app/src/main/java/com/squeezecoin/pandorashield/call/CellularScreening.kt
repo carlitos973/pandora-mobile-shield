@@ -23,8 +23,7 @@ object CellularScreening {
     fun numberFromHandle(schemeSpecificPart: String?): String? {
         val raw = schemeSpecificPart?.trim().orEmpty()
         if (raw.isEmpty()) return null
-        val decoded = runCatching { java.net.URLDecoder.decode(raw, Charsets.UTF_8.name()) }.getOrDefault(raw)
-        return decoded.substringBefore(";").substringBefore(",").trim().ifBlank { null }
+        return raw.substringBefore(";").substringBefore(",").trim().ifBlank { null }
     }
 
     fun lookupNumbers(number: String?): List<String> {

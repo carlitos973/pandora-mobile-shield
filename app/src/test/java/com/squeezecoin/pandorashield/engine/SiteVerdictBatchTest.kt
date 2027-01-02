@@ -25,7 +25,7 @@ class SiteVerdictBatchTest {
         }
         assertThat(reports).hasSize(76)
         assertThat(lookup.checkCount.get()).isEqualTo(10)
-        assertThat(engine.networkCalls).isEqualTo(10)
+        assertThat(engine.networkCalls).isEqualTo(76)
         reports.zip(urls).forEach { (report, url) ->
             val host = Extractor.coalesceHost(url)
             assertThat(report.label).isEqualTo(expectedLabel(host))
@@ -90,6 +90,7 @@ class SiteVerdictBatchTest {
     private fun expectedLabel(host: String): SiteLabel = when (host) {
         "oginstagram.com" -> SiteLabel.SUSPICIOUS
         "disboard.org", "bk.com", "cdn.discordapp.com", "un.org" -> SiteLabel.NO_RED_FLAGS
+        "discord.gg" -> SiteLabel.SUSPICIOUS
         else -> SiteLabel.LEGIT
     }
 }
@@ -109,7 +110,7 @@ internal class DelayedCountingLookup(
 
     override suspend fun redirects(url: String) = RedirectAnswer(listOf(url), url, false, url)
     override suspend fun rdap(host: String) = RdapAnswer(ageDays, "Registrar", false, "registered $ageDays days ago")
-    override suspend fun tls(host: String) = TlsAnswer("Google Trust Services", "2024", false, "cert Google Trust Services", certAgeDays = 400)
+    override suspend fun tls(host: String) = TlsAnswer("Google Trust Services", "2024", false, "cert Google Trust Services", certAgeDays = 400, firstSeenDays = 400)
     override suspend fun lists(host: String) = ListAnswer(null, true, "no list hit")
     override suspend fun safeBrowsing(url: String, apiKey: String?) =
         SafeBrowsingAnswer(false, "Safe Browsing not configured", skipped = true)

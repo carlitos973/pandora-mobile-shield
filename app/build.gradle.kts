@@ -86,6 +86,8 @@ android {
             if (robolectricJars.isDirectory) {
                 it.systemProperty("robolectric.dependency.dir", robolectricJars.absolutePath)
             }
+            System.getProperty("LIVE_SCAN")?.let { flag -> it.systemProperty("LIVE_SCAN", flag) }
+            System.getenv("LIVE_SCAN")?.let { flag -> it.environment("LIVE_SCAN", flag) }
         }
     }
     sourceSets {

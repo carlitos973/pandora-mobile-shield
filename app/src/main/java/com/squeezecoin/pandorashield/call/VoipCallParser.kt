@@ -411,7 +411,6 @@ object VoipCallParser {
             "android.people.list" to facts.people.firstOrNull(),
             "remoteViews" to remoteLines.firstOrNull { usableCaller(it, app) != null },
             "tickerText" to facts.ticker,
-            "conversation" to facts.conversationName,
             "shortcut" to facts.shortcutLabel,
         )
     }

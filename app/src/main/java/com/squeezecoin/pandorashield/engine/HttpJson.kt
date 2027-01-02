@@ -85,14 +85,14 @@ object HttpJson {
                         url = url,
                     )
                     if (!resp.isSuccessful) {
-                        val err = "HTTP ${resp.code} from $url"
+                        val err = "HTTP ${resp.code} from ${url.substringBefore('?')}"
                         ShieldLog.w(err)
                         return HttpResult(false, resp.code, error = err, url = url)
                     }
                     val json = try {
                         JSONObject(text)
                     } catch (e: Exception) {
-                        val err = "Bad JSON from $url (${e.javaClass.simpleName})"
+                        val err = "Bad JSON from ${url.substringBefore('?')} (${e.javaClass.simpleName})"
                         ShieldLog.e(err, e)
                         return HttpResult(false, resp.code, error = err, url = url)
                     }
@@ -102,7 +102,7 @@ object HttpJson {
                 watchdog.interrupt()
             }
         } catch (e: Exception) {
-            val err = "${e.javaClass.simpleName}: ${e.message ?: "network error"} ($url)"
+            val err = "${e.javaClass.simpleName}: ${e.message ?: "network error"} (${url.substringBefore('?')})"
             ShieldLog.e("Network failure $err", e)
             HttpResult(false, error = err, url = url)
         }

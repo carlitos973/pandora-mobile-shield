@@ -227,9 +227,14 @@ private fun DashboardScreen(
         CounterCard("Notifications scanned", counts.notificationsScanned, Modifier.fillMaxWidth()) { onOpenStat(HomeStatKind.NOTIFICATIONS) }
         Text("Live shield telemetry", color = Lemon, fontWeight = FontWeight.SemiBold)
         Text("DNS blocks ${counts.domainsBlocked} · links scanned ${counts.linksScanned} · notifications scanned ${counts.notificationsScanned} · calls screened ${counts.callsScreened} · CAs checked ${counts.casChecked}", color = Mute, fontSize = 13.sp)
-        LayerRow("Web & drainer blocker", settings.dnsShield && vpnRunning, "Local DNS VPN, no remote server")
-        LayerRow("Link & CA scanner", settings.linkScanner, "All apps · every notification and link")
-        LayerRow("Scam call screen", settings.callScreen, "Does not replace the dialer")
+        val dashContext = LocalContext.current
+        val notifyOn = androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(dashContext).contains(dashContext.packageName)
+        val callRole = if (android.os.Build.VERSION.SDK_INT >= 29) {
+            dashContext.getSystemService(android.app.role.RoleManager::class.java)?.isRoleHeld(android.app.role.RoleManager.ROLE_CALL_SCREENING) == true
+        } else false
+        LayerRow("Web & drainer blocker", settings.shieldEnabled && settings.dnsShield && vpnRunning, "Local DNS VPN, no remote server")
+        LayerRow("Link & CA scanner", settings.shieldEnabled && settings.linkScanner && notifyOn, if (notifyOn) "Notification access granted" else "Needs permission")
+        LayerRow("Scam call screen", settings.shieldEnabled && settings.callScreen && callRole, if (callRole) "Call screening role held" else "Needs permission")
         LayerRow("Wallet / CA pre-sign", settings.caCheck, "Share, tile, clipboard, paste")
         Text(
             "No red flags does not mean safe. Pandora receipts use the same canonical SHA-256 as pandora.squeezecoinhq.com.",

@@ -45,7 +45,7 @@ object ContactResolver {
             }
         }
         val ids = hits.map { it.contactId }.toSet()
-        if (ids.size != 1) return null
+        if (ids.isEmpty()) return null
         return hits.first().displayName
     }
 }
